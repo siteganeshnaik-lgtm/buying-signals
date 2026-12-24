@@ -16,8 +16,10 @@ jobs:
         with: { python-version: "3.13" }
       - run: pip install "cryptography>=44"
       - run: python tests/test_signals.py
+      - run: python tests/test_events.py
       - run: python signals.py
         env: { SITE_PASSWORD: "${{ secrets.SITE_PASSWORD }}", SHEET_WEBHOOK: "${{ secrets.SHEET_WEBHOOK }}" }
+      - run: cp web/events.html web/events.json site/
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
       - id: deploy
