@@ -16,6 +16,11 @@ Edit `config.toml`: the searches, the places, the words that describe a good mat
 ## Send it to a Google Sheet
 Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's own Apps Script. Each update then adds new companies and refreshes the ones already there. Treat that address like a password.
 
+## Where the companies come from
+- Google News searches, chosen in `config.toml`.
+- Companies' own public job boards: those in `config.toml` plus those in `boards.json`.
+- On the 1st and 15th of each month, `discover.py` checks about 4,000 boards and rewrites `boards.json` with the companies hiring most in the region. It starts from the [StoreSignal ATS job boards directory](https://github.com/storesignalhq/ats-job-boards), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); only a filtered selection is kept here.
+
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.
 - Priority A, B or C comes from how strong and recent the signals are, not from any private information.

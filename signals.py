@@ -6,7 +6,7 @@
 
 Needs Python 3.11+. Building the site also needs the `cryptography` package.
 """
-import argparse, base64, csv, html, json, os, re, shutil, sys, time, tomllib
+import argparse, base64, csv, html, json, math, os, re, shutil, sys, time, tomllib
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +17,7 @@ from pathlib import Path
 ATOM = "{http://www.w3.org/2005/Atom}"
 VERBS = (r"raises?|raised|secures?|secured|bags|closes|opens|expands|enters|launches|"
          r"appoints|names|plans|to hire|to open|to expand|hires|gets|receives|announces|sets up|to set up|acquires|inaugurates|"
-         r"to add|to recruit|will hire|celebrates|completes|marks|ramps up|doubles|elevates|ropes in")
+         r"to add|to recruit|will hire|celebrates|completes|marks|ramps up|doubles|leases|takes up|picks up|elevates|ropes in")
 
 
 def get(url):
@@ -88,9 +88,12 @@ def company(title):
     m = re.match(rf"(?i)(?:\{{.*?\}}\s*)?(.{{2,60}}?)\s+(?:{VERBS})\b", title)
     if not m:
         return ""
-    name = re.split(r"[:,] ", m[1])[-1]
+    name = m[1].split(": ")[-1]
+    first, comma, rest = name.partition(", ")
+    # 'Acme, a Pune start-up, raises' starts with the name; 'After 18 months, Acme raises' ends with it.
+    name = name.split(", ")[-1] if comma and re.match(r"(?i)(after|in|with|as|from|at)\b", first) else first
     name = re.sub(r"^(?:.*\b(?i:startup|firm|platform|company|maker|brand)\s+)(?=[A-Z0-9])", "", name)
-    name = re.sub(r"^\S+(?:[’']s|-owned|-backed|-based)\s+(?=[A-Z])", "", name)
+    name = re.sub(r"^\S+(?:[’']s|-owned|-backed|-based|-bound)\s+(?=[A-Z])", "", name)
     # In 'Jaipur healthtech Zoomedo' the name follows the lowercase word; in 'MCIA looking' it comes before.
     runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
     name = runs[-1].strip(" ,:'\"") if runs else ""
@@ -153,7 +156,18 @@ def greenhouse_jobs(board):
         yield j["title"], j["location"]["name"], datetime.fromisoformat(j.get("first_published") or j["updated_at"])
 
 
-BOARDS = {"lever": (lever_jobs, "https://jobs.lever.co/"), "ashby": (ashby_jobs, "https://jobs.ashbyhq.com/"),
+def smartrecruiters_jobs(board, days=30):
+    since = datetime.fromtimestamp(time.time() - days * 86400, timezone.utc).strftime("%Y-%m-%dT00:00:00.000Z")
+    for offset in range(0, 500, 100):  # newest first, so very large employers are cut at 500
+        page = json.loads(get(f"https://api.smartrecruiters.com/v1/companies/{board}/postings?" + urllib.parse.urlencode(
+            {"country": "in", "limit": 100, "offset": offset, "releasedAfter": since})))
+        for j in page["content"]:
+            yield j["name"], j["location"].get("city") or "", datetime.fromisoformat(j["releasedDate"])
+        if offset + 100 >= page["totalFound"]:
+            return
+
+
+BOARDS = {"smartrecruiters": (smartrecruiters_jobs, "https://careers.smartrecruiters.com/"), "lever": (lever_jobs, "https://jobs.lever.co/"), "ashby": (ashby_jobs, "https://jobs.ashbyhq.com/"),
           "greenhouse": (greenhouse_jobs, "https://job-boards.greenhouse.io/")}
 
 
@@ -171,6 +185,7 @@ def hiring(b, cfg, now):
     days = lambda r: (now - r[0]).total_seconds() / 86400
     recent = sum(days(r) < h["days"] / 2 for r in roles)
     rising = recent >= 4 and recent >= 2 * (len(roles) - recent)
+    size = round(25 * min(1, math.log(len(roles)) / math.log(60)))  # 3 roles: 7 points, 10: 14, 60 or more: 25
     key = [n for n in names if any(has(w, n) for w in h["key_roles"])]
     why = f"{len(roles)} new openings in {h['days']} days"
     if rising:
@@ -178,10 +193,19 @@ def hiring(b, cfg, now):
     if key:
         why += f"; also hiring for {key[0]}"
     fresh = round(10 * (1 - (now - roles[0][0]).total_seconds() / 86400 / h["days"]))
-    return {"score": min(100, h["weight"] + fresh + min(20, len(roles)) + 10 * rising + 10 * bool(key)), "signal": "Hiring",
+    return {"score": min(100, h["weight"] + fresh + size + 10 * rising + 10 * bool(key)), "signal": "Hiring",
             "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),
             "why": why,
             "source": "Company job board", "date": roles[0][0].isoformat(), "url": base + b["board"]}
+
+
+def all_boards(cfg, found="boards.json"):
+    """The boards chosen in config.toml plus the ones discover.py found."""
+    boards = list(cfg["hiring"]["boards"])
+    if Path(found).exists():
+        known = {(b["on"], b["board"].lower()) for b in boards}
+        boards += [b for b in json.loads(Path(found).read_text(encoding="utf-8")) if (b["on"], b["board"].lower()) not in known]
+    return boards
 
 
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, ET.ParseError)
@@ -215,7 +239,7 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
                                  "date": i["date"].isoformat(), "url": i["url"]})
     if boards:
         with ThreadPoolExecutor(3) as pool:
-            for row, error in pool.map(board, cfg["hiring"]["boards"]):
+            for row, error in pool.map(board, all_boards(cfg)):
                 ok += error is None
                 rows += [row] if row else []
                 errors += [error] if error else []
@@ -235,7 +259,10 @@ def merge(rows):
 def by_company(rows, cfg):
     """One row per company. Several different signals at once make a stronger lead."""
     out = []
+    skip = {n.lower() for n in cfg["score"]["skip"]}
     for r in rows:  # best first
+        if r["company"].lower() in skip:
+            continue
         first = r["company"] and next((o for o in out if o["company"] and same_company(o["company"], r["company"])), None)
         if first:
             first["score"] = min(100, first["score"] + 10)

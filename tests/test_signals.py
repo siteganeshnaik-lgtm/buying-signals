@@ -28,6 +28,7 @@ class T(unittest.TestCase):
             "Hyderabad’s Bharat Biotech appoints a CEO": "Bharat Biotech", "MCIA looking to hire Registrar": "MCIA",
             "TVS Motor backed Norton Motorcycles appoints X as CEO": "Norton Motorcycles",
             "After 1 lakh chargers in 18 months, Dynolt raises $5M": "Dynolt",
+            "Arthro Biotech, a UoH Alumni Start-up, Secures ₹24 Crore": "Arthro Biotech",
             "This Farm Startup Raises $4M": "", "Why the market is falling": "", "India to hire 1,000 staff": "",
         }.items():
             self.assertEqual(s.company(title), name, title)
@@ -51,11 +52,16 @@ class T(unittest.TestCase):
         self.assertEqual(s.people("Acme raises $300 people say"), 0)
         row = lambda signal, points: {"company": "Acme", "signal": signal, "score": points, "title": signal,
                                       "why": signal, "date": NOW.isoformat()}
-        one, = s.by_company([row("Hiring", 75), row("Funding", 60)], CFG)
-        self.assertEqual((one["score"], one["signals"], one["priority"]), (85, ["Hiring", "Funding"], "A"))
+        one, = s.by_company([row("Hiring", 75), row("Funding", 60), row("Funding", 60) | {"company": CFG["score"]["skip"][0]}], CFG)
+        self.assertEqual((one["score"], one["signals"], one["priority"]), (85, ["Hiring", "Funding"], "B"))
 
     def test_sheet_address(self):
         self.assertIn("not a Google", s.send_to_sheet([], "https://example.com/"))
+
+    def test_tidy(self):
+        import discover
+        for name, tidy in {"Careers at Tide": "Tide", "Rubrik Job Board": "Rubrik", "Arcesium LLC": "Arcesium"}.items():
+            self.assertEqual(discover.tidy(name), tidy)
 
     def test_hiring(self):
         real, new = s.get, NOW - timedelta(days=1)

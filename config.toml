@@ -9,7 +9,7 @@ place = '(Bengaluru OR Bangalore OR Chennai OR Hyderabad OR Coimbatore OR Kochi 
 region = "South India"
 # Job openings count only in these places. Headlines naming one score higher.
 inside = ["Bengaluru", "Bangalore", "Karnataka", "Mysuru", "Mysore", "Mangaluru", "Hubballi", "Chennai", "Tamil Nadu",
-          "Coimbatore", "Hosur", "Madurai", "Tiruchirappalli", "Trichy", "Salem", "Hyderabad", "Telangana", "Andhra",
+          "Coimbatore", "Hosur", "Madurai", "Tiruchirappalli", "Trichy", "Hyderabad", "Telangana", "Andhra",
           "Andhra Pradesh", "Visakhapatnam", "Vizag", "Vijayawada", "Kerala", "Kochi", "Thiruvananthapuram", "Trivandrum",
           "Kozhikode", "Puducherry", "South India"]
 # Headlines naming one of these, and none of the places above, are dropped.
@@ -22,8 +22,9 @@ outside = ["Mumbai", "Navi Mumbai", "Pune", "Nagpur", "Maharashtra", "Delhi", "N
 region_points = 15      # headline names a place in the region
 fit_words = ["employees", "engineers", "freshers", "campus", "headcount", "workforce", "new office", "global capability centre", "global capability center", "GCC"]
 fit_points = 5          # for each word, up to three
-hot = 80                # at or above this is priority A
-warm = 68               # at or above this is priority B; the rest are C
+hot = 87                # at or above this is priority A
+warm = 74               # at or above this is priority B; the rest are C
+skip = ["Australia", "Liverpool", "UWA"]  # names to leave out: places and others that are not possible customers
 contact_role = "HR head"  # used for the LinkedIn people-search link
 # Results containing these are dropped.
 ignore_words = ["stock price", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder", "assembly", "coach",
@@ -35,16 +36,19 @@ ignore_words = ["stock price", "share price", "IPO GMP", "horoscope", "mutual fu
 [[signal]]
 name = "Hiring"
 weight = 60
-news = ['("to hire" OR "plans to hire" OR "hiring spree" OR "to add" OR "campus hiring") (employees OR engineers OR freshers)']
-must = ["to hire", "to recruit", "to add", "hiring spree", "campus hiring", "hires", "will hire", "plans to hire"]
+news = ['("to hire" OR "plans to hire" OR "hiring spree" OR "to add" OR "campus hiring") (employees OR engineers OR freshers)',
+        '("expand workforce" OR "double headcount" OR "double workforce" OR "ramp up hiring" OR "will hire" OR "create jobs")']
+must = ["to hire", "to recruit", "to add", "hiring spree", "campus hiring", "hires", "will hire", "plans to hire", "double headcount", "double workforce", "expand workforce", "ramps up"]
 need_company = true     # drop headlines where no company name can be read
 
 [[signal]]
 name = "New office"
 weight = 60
 news = ['("opens new office" OR "new campus" OR "opens office" OR "innovation centre" OR "development centre" OR "expands operations")',
-        '("global capability centre" OR "global capability center" OR GCC) (opens OR launches OR inaugurates OR "sets up")']
-must = ["opens", "to open", "expands", "inaugurates", "sets up", "to set up", "launches"]
+        '("global capability centre" OR "global capability center" OR GCC) (opens OR launches OR inaugurates OR "sets up")',
+        '(leases OR "takes up" OR "picks up") "office space" ("sq ft" OR "square feet")',
+        '(inaugurates OR opens) (campus OR facility OR "delivery centre" OR "tech hub" OR "R&D centre") employees']
+must = ["opens", "to open", "expands", "inaugurates", "sets up", "to set up", "launches", "leases", "takes up", "picks up"]
 need_company = true
 
 [[signal]]
@@ -57,7 +61,8 @@ need_company = true
 [[signal]]
 name = "New HR leader"
 weight = 60
-news = ['(appoints OR names) (CHRO OR "chief human resources officer" OR "chief people officer" OR "HR head" OR "head of HR")']
+news = ['(appoints OR names) (CHRO OR "chief human resources officer" OR "chief people officer" OR "HR head" OR "head of HR")',
+        '(joins OR elevates OR "ropes in") (CHRO OR "chief people officer" OR "HR head" OR "talent head")']
 must = ["CHRO", "chief human resources officer", "chief human resource officer", "chief people officer", "HR head", "head of HR", "head HR", "people officer"]
 need_company = true
 
@@ -75,7 +80,7 @@ need_company = true
 weight = 50
 days = 30
 # Openings that suggest a bigger wave of joiners is coming.
-key_roles = ["recruiter", "recruitment", "talent acquisition", "talent", "HR", "human resources", "people operations", "people partner", "people support", "workplace", "office manager", "facilities", "administration", "employer branding"]
+key_roles = ["recruiter", "recruitment", "talent acquisition", "talent", "HR", "human resources", "people operations", "people partner", "people support", "workplace", "facilities manager", "employer branding"]
 min_roles = 2           # skip companies with fewer new openings than this
 roles = []              # e.g. ["marketing", "sales"] to count only those roles; [] counts all
 boards = [
