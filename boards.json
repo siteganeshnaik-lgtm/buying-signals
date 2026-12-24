@@ -120,11 +120,6 @@
   "board": "ASSYSTEM"
  },
  {
-  "company": "Centria Autism",
-  "on": "greenhouse",
-  "board": "centriaautism"
- },
- {
   "company": "Ethos Life",
   "on": "greenhouse",
   "board": "ethoslife"
@@ -185,19 +180,9 @@
   "board": "coherehealth"
  },
  {
-  "company": "Radisson Hotel Group",
-  "on": "smartrecruiters",
-  "board": "RHG"
- },
- {
   "company": "Experian",
   "on": "smartrecruiters",
   "board": "Experian"
- },
- {
-  "company": "Coupang",
-  "on": "greenhouse",
-  "board": "coupanginternal"
  },
  {
   "company": "Rubrik",
@@ -220,6 +205,11 @@
   "board": "roboyo"
  },
  {
+  "company": "Radisson Hotel Group",
+  "on": "smartrecruiters",
+  "board": "RHG"
+ },
+ {
   "company": "Tieto",
   "on": "smartrecruiters",
   "board": "Tieto2"
@@ -238,11 +228,6 @@
   "company": "Rodeo FX",
   "on": "smartrecruiters",
   "board": "RodeoFX"
- },
- {
-  "company": "BAYADA Home Health Care",
-  "on": "greenhouse",
-  "board": "bayada"
  },
  {
   "company": "Stripe",
@@ -380,11 +365,6 @@
   "board": "payoneer"
  },
  {
-  "company": "Agility Robotics",
-  "on": "greenhouse",
-  "board": "agilityrobotics"
- },
- {
   "company": "Energy Exemplar",
   "on": "greenhouse",
   "board": "energyexemplarllc"
@@ -495,16 +475,6 @@
   "board": "mattelinc"
  },
  {
-  "company": "OOS Management",
-  "on": "greenhouse",
-  "board": "oosmanagementcorp"
- },
- {
-  "company": "Upstream Rehabilitation",
-  "on": "greenhouse",
-  "board": "urpt"
- },
- {
   "company": "Databricks",
   "on": "greenhouse",
   "board": "databricks"
@@ -555,11 +525,6 @@
   "board": "commvault"
  },
  {
-  "company": "Playﬂy Sports",
-  "on": "greenhouse",
-  "board": "playsports"
- },
- {
   "company": "ChargePoint",
   "on": "greenhouse",
   "board": "chargepoint"
@@ -598,5 +563,25 @@
   "company": "Reltio",
   "on": "greenhouse",
   "board": "reltio"
+ },
+ {
+  "company": "Aumovio",
+  "on": "smartrecruiters",
+  "board": "Aumovio"
+ },
+ {
+  "company": "Syngenta Group",
+  "on": "smartrecruiters",
+  "board": "SyngentaGroup"
+ },
+ {
+  "company": "Anton Paar",
+  "on": "smartrecruiters",
+  "board": "AntonPaar1"
+ },
+ {
+  "company": "AbhiBus",
+  "on": "smartrecruiters",
+  "board": "abhibus"
  }
 ]
