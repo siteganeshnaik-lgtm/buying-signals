@@ -34,15 +34,16 @@ li:first-child{border:0}.score{font-size:1.3rem;font-weight:650;font-variant-num
   <div class="bar"><input id="q" type="search" placeholder="Search company or headline" aria-label="Search">
   <select id="sig" aria-label="Signal type"><option value="">All signals</option></select>
   <select id="st" aria-label="Status"><option value="open">To review</option><option>Contacted</option><option>Skipped</option><option value="">Everything</option></select>
-  <button id="csv">Download CSV</button></div>
+  <button id="re">Refresh</button><button id="csv">Download CSV</button></div>
   <ul id="list"></ul><p id="none" hidden>No signals match these filters.</p>
 </section>
 </main>
 <script>
 const $ = id => document.getElementById(id), bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-let data, marks = {};
+let data, pass, marks = {};
 try { marks = JSON.parse(localStorage.marks || "{}") } catch {}
-const id = r => r.signal + "|" + (r.company || r.title).toLowerCase();
+const id = r => (r.company || r.title).toLowerCase();
+for (const k of Object.keys(marks)) if (k.includes("|")) { marks[k.split("|").pop()] ||= marks[k]; delete marks[k] }
 
 async function open_(pw) {
   const res = await fetch("data.json", {cache: "no-store"});
@@ -54,12 +55,12 @@ async function open_(pw) {
   let plain;
   try { plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: bytes(f.iv)}, key, bytes(f.data)) }
   catch { throw Error("That password is not right.") }
-  data = JSON.parse(new TextDecoder().decode(plain));
+  data = JSON.parse(new TextDecoder().decode(plain)); pass = pw;
 }
 function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e }
 function shown() {
   const q = $("q").value.toLowerCase(), st = $("st").value;
-  return data.rows.filter(r => (!$("sig").value || r.signal === $("sig").value)
+  return data.rows.filter(r => (!$("sig").value || r.signals.includes($("sig").value))
     && (r.company + " " + r.title).toLowerCase().includes(q)
     && (!st || (st === "open" ? !marks[id(r)] : marks[id(r)] === st)));
 }
@@ -71,29 +72,40 @@ function draw() {
     a.target = "_blank"; a.rel = "noreferrer";
     const line = el("p", "", ""); line.append(a);
     const day = new Date(r.date).toLocaleDateString(undefined, {day: "numeric", month: "short"});
-    mid.append(el("div", "name", r.company || "Company not clear"), line, el("p", "soft", [r.signal, day, r.source].join(" · ")));
+    mid.append(el("div", "name", r.company || "Company not clear"), el("p", "", r.why + "."), line);
+    line.className = "soft";
+    const foot = el("p", "soft", [r.signals.join(" + "), day, r.source].join(" · "));
+    if (r.find_contact) { const f = el("a", "", "Find HR contact"); f.href = r.find_contact; f.target = "_blank"; f.rel = "noreferrer"; foot.append(" · ", f) }
+    mid.append(foot);
     s.ariaLabel = "Status for " + (r.company || r.title);
     for (const [v, t] of [["", "To review"], ["Contacted", "Contacted"], ["Skipped", "Skipped"]]) s.add(new Option(t, v));
     s.value = marks[id(r)] || "";
     s.onchange = () => { marks[id(r)] = s.value; localStorage.marks = JSON.stringify(marks); draw() };
-    const n = el("div", "score" + (r.score >= data.hot ? " hot" : ""), r.score); n.title = r.why;
+    const n = el("div", "score" + (r.priority === "A" ? " hot" : ""), r.priority); n.append(el("div", "soft", r.score));
     li.append(n, mid, s); return li;
   }));
   $("list").hidden = !rows.length; $("none").hidden = !!rows.length;
-  $("meta").textContent = `${rows.length} of ${data.rows.length} signals. Updated ${new Date(data.updated).toLocaleString()}.`
+  $("meta").textContent = `${rows.length} of ${data.rows.length} companies. Updated ${new Date(data.updated).toLocaleString()}.`
     + (data.failed ? ` ${data.failed} sources failed in this update.` : "");
 }
+async function refresh() {
+  $("re").disabled = true; $("re").textContent = "Refreshing…";
+  try { await open_(pass); draw() } catch { $("meta").textContent = "Could not refresh. Check your connection and try again." }
+  $("re").disabled = false; $("re").textContent = "Refresh";
+}
 function start() {
-  for (const s of [...new Set(data.rows.map(r => r.signal))].sort()) $("sig").add(new Option(s));
+  setInterval(refresh, 30 * 60 * 1000);
+  for (const s of [...new Set(data.rows.flatMap(r => r.signals))].sort()) $("sig").add(new Option(s));
   $("login").hidden = true; $("app").hidden = false; draw();
 }
 $("login").querySelector("form").onsubmit = async e => {
   e.preventDefault(); $("err").textContent = "Opening…";
   try { await open_($("pw").value); $("pw").value = ""; start() } catch (x) { $("err").textContent = x.message }
 };
+$("re").onclick = refresh;
 for (const i of ["q", "sig", "st"]) $(i).oninput = draw;
 $("csv").onclick = () => {
-  const cols = ["score", "signal", "company", "title", "why", "source", "date", "url"];
+  const cols = ["priority", "score", "company", "signals", "why", "title", "source", "date", "url", "find_contact"];
   const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
   const text = "\ufeff" + [cols, ...shown().map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(",")).join("\r\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type: "text/csv"}));

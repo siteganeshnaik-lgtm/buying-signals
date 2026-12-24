@@ -46,6 +46,17 @@ class T(unittest.TestCase):
             with open(f"{d}/x.csv", encoding="utf-8-sig") as f:
                 self.assertTrue(any(r["title"].startswith("'=") for r in csv.DictReader(f)))
 
+    def test_strength(self):
+        self.assertEqual(s.people("Acme to hire over 1,200 new employees in 2027"), 1200)
+        self.assertEqual(s.people("Acme raises $300 people say"), 0)
+        row = lambda signal, points: {"company": "Acme", "signal": signal, "score": points, "title": signal,
+                                      "why": signal, "date": NOW.isoformat()}
+        one, = s.by_company([row("Hiring", 75), row("Funding", 60)], CFG)
+        self.assertEqual((one["score"], one["signals"], one["priority"]), (85, ["Hiring", "Funding"], "A"))
+
+    def test_sheet_address(self):
+        self.assertIn("not a Google", s.send_to_sheet([], "https://example.com/"))
+
     def test_hiring(self):
         real, new = s.get, NOW - timedelta(days=1)
         job = lambda t, place, when: {"title": t, "location": place, "publishedAt": when.isoformat(), "address": None}

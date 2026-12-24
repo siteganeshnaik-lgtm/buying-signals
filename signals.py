@@ -22,8 +22,14 @@ VERBS = (r"raises?|raised|secures?|secured|bags|closes|opens|expands|enters|laun
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "buying-signals/0.1"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return r.read()
+    for wait in (20, 40, None):
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or wait is None:
+                raise
+            time.sleep(wait)  # asked to slow down
 
 
 def strip_tags(s):
@@ -100,6 +106,13 @@ def same_company(a, b):
     return bool(a) and len("".join(a)) >= 4 and (b[:len(a)] == a or b[-len(a):] == a)
 
 
+def people(title):
+    """How many people a headline says are being hired or employed, or 0."""
+    found = re.findall(r"(?i)(?<![\w$₹.])(\d[\d,]*)\+?(?=\s+(?:[\w-]+\s+){0,2}(?:employees|engineers|people|professionals|"
+                       r"freshers|jobs|staff|roles|graduates|techies)\b)", title)
+    return max((int(n.replace(",", "")) for n in found), default=0)
+
+
 def score(item, signal, cfg, now):
     """Return (points, reasons), or None if the item is not a real match."""
     s, body = cfg["score"], f"{item['title']} {item['text']}"
@@ -116,12 +129,11 @@ def score(item, signal, cfg, now):
         return None
     fit = [w for w in s["fit_words"] if has(w, body)]
     fresh = round(20 * (1 - age / cfg["market"]["max_age_days"]))
-    why = [f"{signal['name']} signal", f"{age:.0f} days old" if age >= 1 else "today"]
-    if fit:
-        why.append("matches " + ", ".join(fit))
-    if near:
-        why.append("in " + near[0])
-    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"]), "; ".join(why)
+    count = people(item["title"])
+    size = 20 if count >= 500 else 15 if count >= 100 else 0
+    why = [signal["name"] + (f" of about {count:,} people" if size and signal["name"] == "Hiring" else "")
+           + (f" in {near[0]}" if near else "") + (f", {age:.0f} days ago" if age >= 2 else ", in the last 2 days")]
+    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"] + size), why[0]
 
 
 def lever_jobs(board):
@@ -156,10 +168,19 @@ def hiring(b, cfg, now):
     roles.sort(reverse=True)
     names = list(dict.fromkeys(t for _, t in roles))
     title = f"{b['company']} opened {len(roles)} role{'s' * (len(roles) > 1)} in {cfg['market']['region']}: " + ", ".join(names[:4])
-    fresh = round(20 * (1 - (now - roles[0][0]).total_seconds() / 86400 / h["days"]))
-    return {"score": min(100, h["weight"] + fresh + min(20, 2 * len(roles))), "signal": "Hiring",
+    days = lambda r: (now - r[0]).total_seconds() / 86400
+    recent = sum(days(r) < h["days"] / 2 for r in roles)
+    rising = recent >= 4 and recent >= 2 * (len(roles) - recent)
+    key = [n for n in names if any(has(w, n) for w in h["key_roles"])]
+    why = f"{len(roles)} new openings in {h['days']} days"
+    if rising:
+        why += f", speeding up ({recent} in the last {h['days'] // 2})"
+    if key:
+        why += f"; also hiring for {key[0]}"
+    fresh = round(10 * (1 - (now - roles[0][0]).total_seconds() / 86400 / h["days"]))
+    return {"score": min(100, h["weight"] + fresh + min(20, len(roles)) + 10 * rising + 10 * bool(key)), "signal": "Hiring",
             "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),
-            "why": f"{len(roles)} openings in {h['days']} days, from its own job board",
+            "why": why,
             "source": "Company job board", "date": roles[0][0].isoformat(), "url": base + b["board"]}
 
 
@@ -179,13 +200,7 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
     for signal in cfg["signal"]:
         for source, parse, url in requests_for(signal, cfg["market"]):
             try:
-                try:
-                    items = list(parse(fetch(url)))
-                except urllib.error.HTTPError as e:
-                    if e.code != 429:
-                        raise
-                    time.sleep(30 * pause)  # asked to slow down: wait, then try once more
-                    items = list(parse(fetch(url)))
+                items = list(parse(fetch(url)))
                 ok += 1
             except ERRORS as e:
                 errors.append(f"{source} ({signal['name']}): {e}")
@@ -199,12 +214,12 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
                                  "title": i["title"], "why": result[1], "source": i["source"],
                                  "date": i["date"].isoformat(), "url": i["url"]})
     if boards:
-        with ThreadPoolExecutor(6) as pool:
+        with ThreadPoolExecutor(3) as pool:
             for row, error in pool.map(board, cfg["hiring"]["boards"]):
                 ok += error is None
                 rows += [row] if row else []
                 errors += [error] if error else []
-    return merge(rows), ok, errors
+    return by_company(merge(rows), cfg), ok, errors
 
 
 def merge(rows):
@@ -217,12 +232,45 @@ def merge(rows):
     return kept
 
 
+def by_company(rows, cfg):
+    """One row per company. Several different signals at once make a stronger lead."""
+    out = []
+    for r in rows:  # best first
+        first = r["company"] and next((o for o in out if o["company"] and same_company(o["company"], r["company"])), None)
+        if first:
+            first["score"] = min(100, first["score"] + 10)
+            first["signals"].append(r["signal"])
+            first["why"] += ". Also: " + r["why"]
+        else:
+            out.append(r | {"signals": [r["signal"]]})
+    s = cfg["score"]
+    for r in out:
+        r["priority"] = "A" if r["score"] >= s["hot"] else "B" if r["score"] >= s["warm"] else "C"
+        r["find_contact"] = r["company"] and "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
+            {"keywords": f"{r['company']} {s['contact_role']}"})
+    return sorted(out, key=lambda r: (r["score"], r["date"]), reverse=True)
+
+
+def send_to_sheet(rows, url):
+    """Post the rows to the Google Sheet's own script. The address is a secret, so never print it."""
+    if not url.startswith("https://script.google.com/macros/s/"):
+        return "the SHEET_WEBHOOK secret is not a Google Apps Script web app address"
+    body = json.dumps({"rows": [r for r in rows if r["company"]]}).encode()
+    try:
+        req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            answer = json.loads(r.read())
+        return None if answer.get("ok") else "the sheet's script reported an error"
+    except ERRORS as e:
+        return type(e).__name__
+
+
 def write_csv(rows, path):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         w.writerow(rows[0] if rows else [])
         # A leading ' stops spreadsheets running a stranger's headline as a formula.
-        w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in r.values()] for r in rows])
+        w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in (", ".join(v) if isinstance(v, list) else v for v in r.values())] for r in rows])
 
 
 def encrypt(data, password):
@@ -247,7 +295,7 @@ def main():
     now = datetime.now(timezone.utc)
     rows, ok, errors = collect(cfg, now)
     # Counts only: logs of a public repository are public.
-    print(f"{len(rows)} signals, {ok} sources worked, {len(errors)} failed")
+    print(f"{len(rows)} companies, {ok} sources worked, {len(errors)} failed")
     for err in errors:
         print("  failed:", err, file=sys.stderr)
     if not rows:
@@ -260,6 +308,9 @@ def main():
     shutil.copy("web/index.html", site)
     payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows}
     (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
+    if sheet := os.environ.get("SHEET_WEBHOOK", "").strip():
+        problem = send_to_sheet(rows, sheet)
+        print(f"::warning::Google Sheet not updated: {problem}" if problem else "Google Sheet updated")
     return 0
 
 

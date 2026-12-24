@@ -1,6 +1,6 @@
 # Buying signals
 
-Finds companies in South India that are hiring, opening offices, raising money, appointing HR leaders or marking milestones. It scores them and shows them in a password-protected web app. GitHub runs it every hour and hosts it, at no cost.
+Finds companies in South India that are hiring, opening offices, raising money, appointing HR leaders or marking milestones. It scores them and shows them in a password-protected web app. GitHub runs it every 30 minutes and hosts it, at no cost.
 
 ## Put it online
 1. In **Settings > Secrets and variables > Actions**, add a secret named `SITE_PASSWORD`. Use a long random password of at least 14 characters.
@@ -13,7 +13,12 @@ In a public repository, anyone can read the code and `config.toml`, so keep priv
 ## Change what it tracks
 Edit `config.toml`: the searches, the places, the words that describe a good match, and the company job boards.
 
+## Send it to a Google Sheet
+Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's own Apps Script. Each update then adds new companies and refreshes the ones already there. Treat that address like a password.
+
 ## Good to know
+- Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.
+- Priority A, B or C comes from how strong and recent the signals are, not from any private information.
 - Contacted and Skipped marks are saved only in the browser you use.
 - Company names are read from headlines and can be wrong. Check before you contact anyone.
 - GitHub pauses scheduled runs after 60 days with no change to a public repository. Re-enable it in the Actions tab.
