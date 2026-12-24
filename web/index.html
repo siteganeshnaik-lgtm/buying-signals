@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Ninai Works buying signals</title>
+<style>
+:root{--bg:#f6f7f4;--card:#fff;--ink:#17211b;--soft:#58645c;--line:#d9dfd8;--accent:#0c6b4a;--hot:#a93412;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#111713;--card:#1a221d;--ink:#e9efe9;--soft:#a2afa6;--line:#303b34;--accent:#6fd3a8;--hot:#ff9d78}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:60rem;margin:auto;padding:1.5rem 1rem 4rem}h1{font-size:1.6rem;margin:0}
+p{margin:.3rem 0}.soft{color:var(--soft);font-size:.9rem}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.55rem .75rem;min-height:44px}
+button{cursor:pointer}button.main{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+#login{max-width:24rem;margin:15vh auto 0}#login form{display:grid;gap:.75rem;margin-top:1rem}
+.bar{display:flex;flex-wrap:wrap;gap:.5rem;margin:1.25rem 0}.bar input{flex:1 1 12rem}
+ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px}
+li{overflow-wrap:anywhere;display:grid;grid-template-columns:3rem minmax(0,1fr) auto;gap:.25rem 1rem;align-items:center;padding:1rem;border-top:1px solid var(--line)}
+li:first-child{border:0}.score{font-size:1.3rem;font-weight:650;font-variant-numeric:tabular-nums}.hot{color:var(--hot)}
+.name{font-weight:650}a{color:inherit;overflow-wrap:anywhere}
+@media(max-width:36rem){li{grid-template-columns:2.5rem minmax(0,1fr)}li select{grid-column:2;justify-self:start}}
+</style>
+<main>
+<section id="login">
+  <h1>Buying signals</h1>
+  <form><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
+  <button class="main">Open</button><p id="err" role="alert"></p></form>
+</section>
+<section id="app" hidden>
+  <h1>Buying signals</h1><p class="soft" id="meta"></p>
+  <div class="bar"><input id="q" type="search" placeholder="Search company or headline" aria-label="Search">
+  <select id="sig" aria-label="Signal type"><option value="">All signals</option></select>
+  <select id="st" aria-label="Status"><option value="open">To review</option><option>Contacted</option><option>Skipped</option><option value="">Everything</option></select>
+  <button id="csv">Download CSV</button></div>
+  <ul id="list"></ul><p id="none" hidden>No signals match these filters.</p>
+</section>
+</main>
+<script>
+const $ = id => document.getElementById(id), bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let data, marks = {};
+try { marks = JSON.parse(localStorage.marks || "{}") } catch {}
+const id = r => r.signal + "|" + (r.company || r.title).toLowerCase();
+
+async function open_(pw) {
+  const res = await fetch("data.json", {cache: "no-store"});
+  if (!res.ok) throw Error("The data file could not be loaded. Try again in a minute.");
+  const f = await res.json();
+  const raw = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name: "PBKDF2", hash: "SHA-256", salt: bytes(f.salt), iterations: f.rounds},
+    raw, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
+  let plain;
+  try { plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: bytes(f.iv)}, key, bytes(f.data)) }
+  catch { throw Error("That password is not right.") }
+  data = JSON.parse(new TextDecoder().decode(plain));
+}
+function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e }
+function shown() {
+  const q = $("q").value.toLowerCase(), st = $("st").value;
+  return data.rows.filter(r => (!$("sig").value || r.signal === $("sig").value)
+    && (r.company + " " + r.title).toLowerCase().includes(q)
+    && (!st || (st === "open" ? !marks[id(r)] : marks[id(r)] === st)));
+}
+function draw() {
+  const rows = shown();
+  $("list").replaceChildren(...rows.map(r => {
+    const li = el("li", "", ""), mid = el("div", "", ""), a = el("a", "", r.title), s = el("select", "", "");
+    if (r.url.startsWith("https://")) a.href = r.url;
+    a.target = "_blank"; a.rel = "noreferrer";
+    const line = el("p", "", ""); line.append(a);
+    const day = new Date(r.date).toLocaleDateString(undefined, {day: "numeric", month: "short"});
+    mid.append(el("div", "name", r.company || "Company not clear"), line, el("p", "soft", [r.signal, day, r.source].join(" · ")));
+    s.ariaLabel = "Status for " + (r.company || r.title);
+    for (const [v, t] of [["", "To review"], ["Contacted", "Contacted"], ["Skipped", "Skipped"]]) s.add(new Option(t, v));
+    s.value = marks[id(r)] || "";
+    s.onchange = () => { marks[id(r)] = s.value; localStorage.marks = JSON.stringify(marks); draw() };
+    const n = el("div", "score" + (r.score >= data.hot ? " hot" : ""), r.score); n.title = r.why;
+    li.append(n, mid, s); return li;
+  }));
+  $("list").hidden = !rows.length; $("none").hidden = !!rows.length;
+  $("meta").textContent = `${rows.length} of ${data.rows.length} signals. Updated ${new Date(data.updated).toLocaleString()}.`
+    + (data.failed ? ` ${data.failed} sources failed in this update.` : "");
+}
+function start() {
+  for (const s of [...new Set(data.rows.map(r => r.signal))].sort()) $("sig").add(new Option(s));
+  $("login").hidden = true; $("app").hidden = false; draw();
+}
+$("login").querySelector("form").onsubmit = async e => {
+  e.preventDefault(); $("err").textContent = "Opening…";
+  try { await open_($("pw").value); $("pw").value = ""; start() } catch (x) { $("err").textContent = x.message }
+};
+for (const i of ["q", "sig", "st"]) $(i).oninput = draw;
+$("csv").onclick = () => {
+  const cols = ["score", "signal", "company", "title", "why", "source", "date", "url"];
+  const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const text = "\ufeff" + [cols, ...shown().map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(",")).join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type: "text/csv"}));
+  a.download = "buying-signals.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+</script>
+</html>

@@ -1,0 +1,78 @@
+# Edit this file to change what is tracked. No code changes needed.
+[market]
+country = "IN"          # Google News edition
+language = "en"
+place = "India"         # added to news searches; "" for worldwide
+max_age_days = 7
+
+[score]
+# Words that describe a good customer. Each match adds points.
+# PLACEHOLDER until Ninai Works' offer is confirmed.
+fit_words = ["startup", "SaaS", "D2C", "clinic", "manufacturer"]
+fit_points = 10
+# Results containing these are dropped.
+ignore_words = ["stock price", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder",
+                "assembly", "coach", "recruitment drive", "airport", "fund at", "second fund",
+                "funding wrap", "funding roundup", "varsities", "high court"]
+hot = 75                # at or above this is marked HOT
+
+[[signal]]
+name = "Funding"
+weight = 60
+news = ['startup (raises OR secures) ("seed" OR "pre-series A" OR "series A" OR "series B")']
+must = ["raises", "raised", "secures", "secured", "bags", "funding", "closes"]
+
+[[signal]]
+name = "Expansion"
+weight = 50
+news = ['company ("opens new office" OR "expands operations" OR "new facility" OR "enters market")']
+must = ["opens", "to open", "expands", "enters", "sets up"]
+need_company = true     # drop headlines where no company name can be read
+
+[[signal]]
+name = "Hiring"
+weight = 50
+news = ['company ("to hire" OR "plans to hire" OR "hiring spree")']
+must = ["to hire", "hiring spree"]
+need_company = true
+
+[[signal]]
+name = "Leadership change"
+weight = 45
+news = ['company (appoints OR "names new") (CEO OR CMO OR CTO OR "head of sales")']
+must = ["appoints", "names"]
+need_company = true
+
+[[signal]]
+name = "Asking for help"
+weight = 70
+# Reddit is off: it is not reachable from Claude's cloud. Uncomment to use it on your own computer.
+# reddit = ['"looking for an agency" India', '"can anyone recommend" software business India']
+hackernews = ['"looking for an agency"', '"recommend an agency"', '"looking for a freelancer"']
+must = ["looking for an agency", "recommend an agency", "looking for a freelancer", "can anyone recommend"]
+
+# Openings on companies' own public job boards.
+# To add one, open its careers page: the link shows the service and the board name,
+# e.g. jobs.lever.co/paytm -> on = "lever", board = "paytm".
+[hiring]
+weight = 50
+days = 14
+roles = []              # e.g. ["marketing", "sales"] to count only those roles; [] counts all
+boards = [
+  { company = "Paytm", on = "lever", board = "paytm" },
+  { company = "Meesho", on = "lever", board = "meesho" },
+  { company = "CRED", on = "lever", board = "cred" },
+  { company = "Zeta", on = "lever", board = "zeta" },
+  { company = "Hevo Data", on = "lever", board = "hevodata" },
+  { company = "Gushwork", on = "lever", board = "gushwork" },
+  { company = "Sarvam", on = "ashby", board = "sarvam" },
+  { company = "Reo.Dev", on = "ashby", board = "reo-dev" },
+  { company = "Meraki Labs", on = "ashby", board = "Meraki-Labs" },
+  { company = "Coram AI", on = "ashby", board = "coram-ai" },
+  { company = "Atlan", on = "ashby", board = "atlan" },
+  { company = "Razorpay", on = "greenhouse", board = "razorpaysoftwareprivatelimited" },
+  { company = "Groww", on = "greenhouse", board = "groww" },
+  { company = "slice", on = "greenhouse", board = "slice" },
+  { company = "Druva", on = "greenhouse", board = "druva" },
+  { company = "Mixpanel", on = "greenhouse", board = "mixpanel" },
+]

@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Find public buying signals, score them, and build the web app's data file.
+
+  SITE_PASSWORD=... python3 signals.py     builds site/ with encrypted data, ready to publish
+  python3 signals.py --csv signals.csv     writes a plain spreadsheet instead
+
+Needs Python 3.11+. Building the site also needs the `cryptography` package.
+"""
+import argparse, base64, csv, html, json, os, re, shutil, sys, time, tomllib
+import urllib.error, urllib.parse, urllib.request
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+ATOM = "{http://www.w3.org/2005/Atom}"
+VERBS = (r"raises?|raised|secures?|secured|bags|closes|opens|expands|enters|launches|"
+         r"appoints|names|plans|to hire|to open|to expand|hires|gets|receives|announces|sets up|acquires")
+PLACES = re.compile(r"\b(india|bengaluru|bangalore|mumbai|delhi|gurugram|gurgaon|noida|hyderabad|chennai|pune|"
+                    r"kolkata|jaipur|ahmedabad|kochi|coimbatore|indore|chandigarh)\b", re.I)
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "buying-signals/0.1"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read()
+
+
+def strip_tags(s):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+
+
+def parse_news(data):
+    for i in ET.fromstring(data).iter("item"):
+        source = i.findtext("source") or ""
+        title = strip_tags(i.findtext("title"))
+        if source and title.endswith(" - " + source):
+            title = title[: -len(source) - 3]
+        yield {"title": title, "url": i.findtext("link") or "", "text": "",
+               "date": parsedate_to_datetime(i.findtext("pubDate")), "source": source or "Google News"}
+
+
+def parse_reddit(data):
+    for e in ET.fromstring(data).iter(ATOM + "entry"):
+        when = e.findtext(ATOM + "published") or e.findtext(ATOM + "updated")
+        if not when:  # subreddit suggestions carry no post date
+            continue
+        yield {"title": strip_tags(e.findtext(ATOM + "title")), "url": e.find(ATOM + "link").get("href"),
+               "text": strip_tags(e.findtext(ATOM + "content")), "date": datetime.fromisoformat(when),
+               "source": "Reddit"}
+
+
+def parse_hn(data):
+    for h in json.loads(data)["hits"]:
+        text = strip_tags(h.get("comment_text") or h.get("story_text"))
+        yield {"title": h.get("title") or text[:140], "text": text, "source": "Hacker News",
+               "url": f"https://news.ycombinator.com/item?id={h['objectID']}",
+               "date": datetime.fromtimestamp(h["created_at_i"], timezone.utc)}
+
+
+def requests_for(signal, market):
+    days, q = market["max_age_days"], urllib.parse.urlencode
+    lang, country = market["language"], market["country"]
+    for s in signal.get("news", []):
+        yield "Google News", parse_news, "https://news.google.com/rss/search?" + q({
+            "q": f"{s} {market['place']} when:{days}d", "hl": f"{lang}-{country}",
+            "gl": country, "ceid": f"{country}:{lang}"})
+    for s in signal.get("reddit", []):
+        yield "Reddit", parse_reddit, "https://www.reddit.com/search.rss?" + q({"q": s, "sort": "new", "t": "week"})
+    for s in signal.get("hackernews", []):
+        yield "Hacker News", parse_hn, "https://hn.algolia.com/api/v1/search_by_date?" + q({
+            "query": s, "tags": "(story,comment)", "advancedSyntax": "true", "hitsPerPage": 30,
+            "numericFilters": f"created_at_i>{int(time.time()) - days * 86400}"})
+
+
+def has(word, text):
+    return re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text, re.I) is not None
+
+
+def company(title):
+    """Best guess from a headline such as 'Acme raises $2M'. Blank when unsure."""
+    m = re.match(rf"(?i)(?:\{{.*?\}}\s*)?(.{{2,60}}?)\s+(?:{VERBS})\b", title)
+    if not m:
+        return ""
+    name = re.split(r"[:,] ", m[1])[-1]
+    name = re.sub(r"^(?:.*\b(?i:startup|firm|platform|company|maker|brand)\s+)(?=[A-Z0-9])", "", name)
+    name = re.sub(r"^\S+(?:[’']s|-owned|-backed|-based)\s+(?=[A-Z])", "", name)
+    # In 'Jaipur healthtech Zoomedo' the name follows the lowercase word; in 'MCIA looking' it comes before.
+    runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
+    name = runs[-1].strip(" ,:'\"") if runs else ""
+    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|indian|govt|guv)$|this\s", name):
+        return ""
+    return name
+
+
+def same_company(a, b):
+    """'Norton' = 'Norton Motorcycles' = 'TVS Motor Norton Motorcycles'."""
+    a, b = (re.sub(r"\b(limited|ltd|pvt|private|inc|group|india)\b|[^\w\s]", "", x.lower()).split() for x in (a, b))
+    a, b = sorted((a, b), key=len)
+    return bool(a) and len("".join(a)) >= 4 and (b[:len(a)] == a or b[-len(a):] == a)
+
+
+def score(item, signal, cfg, now):
+    """Return (points, reasons), or None if the item is not a real match."""
+    s, body = cfg["score"], f"{item['title']} {item['text']}"
+    age = max(0.0, (now - item["date"]).total_seconds() / 86400)
+    if age > cfg["market"]["max_age_days"] or any(has(w, body) for w in s["ignore_words"]):
+        return None
+    if signal.get("must") and not any(has(w, body) for w in signal["must"]):
+        return None
+    if signal.get("need_company") and not company(item["title"]):
+        return None
+    fit = [w for w in s["fit_words"] if has(w, body)]
+    fresh = round(20 * (1 - age / cfg["market"]["max_age_days"]))
+    why = [f"{signal['name']} signal", f"{age:.0f} days old" if age >= 1 else "today"]
+    if fit:
+        why.append("matches " + ", ".join(fit))
+    return min(100, signal["weight"] + fresh + min(3, len(fit)) * s["fit_points"]), "; ".join(why)
+
+
+def lever_jobs(board):
+    for j in json.loads(get(f"https://api.lever.co/v0/postings/{board}?mode=json")):
+        yield (j["text"], f"{j['categories'].get('location')} {'India' if j.get('country') == 'IN' else ''}",
+               datetime.fromtimestamp(j["createdAt"] / 1000, timezone.utc))
+
+
+def ashby_jobs(board):
+    for j in json.loads(get(f"https://api.ashbyhq.com/posting-api/job-board/{board}"))["jobs"]:
+        country = ((j.get("address") or {}).get("postalAddress") or {}).get("addressCountry")
+        yield j["title"], f"{j.get('location')} {country}", datetime.fromisoformat(j["publishedAt"])
+
+
+def greenhouse_jobs(board):
+    for j in json.loads(get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs"))["jobs"]:
+        yield j["title"], j["location"]["name"], datetime.fromisoformat(j.get("first_published") or j["updated_at"])
+
+
+BOARDS = {"lever": (lever_jobs, "https://jobs.lever.co/"), "ashby": (ashby_jobs, "https://jobs.ashbyhq.com/"),
+          "greenhouse": (greenhouse_jobs, "https://job-boards.greenhouse.io/")}
+
+
+def hiring(b, cfg, now):
+    """One row per company: the openings it published in the chosen period, on its own job board."""
+    h, (read, base) = cfg["hiring"], BOARDS[b["on"]]
+    roles = [(when, title.strip()) for title, place, when in read(b["board"])
+             if 0 <= (now - when).total_seconds() < h["days"] * 86400 and PLACES.search(place)
+             and (not h["roles"] or any(has(w, title) for w in h["roles"]))]
+    if not roles:
+        return None
+    roles.sort(reverse=True)
+    names = list(dict.fromkeys(t for _, t in roles))
+    title = f"{b['company']} opened {len(roles)} role{'s' * (len(roles) > 1)} in India: " + ", ".join(names[:4])
+    fresh = round(20 * (1 - (now - roles[0][0]).total_seconds() / 86400 / h["days"]))
+    return {"score": min(100, h["weight"] + fresh + min(20, 2 * len(roles))), "signal": "Hiring",
+            "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),
+            "why": f"{len(roles)} openings in {h['days']} days, from its own job board",
+            "source": "Company job board", "date": roles[0][0].isoformat(), "url": base + b["board"]}
+
+
+ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, ET.ParseError)
+
+
+def collect(cfg, now, fetch=get, pause=1, boards=True):
+    """Return (rows, searches that worked, error messages)."""
+    rows, ok, errors = [], 0, []
+
+    def board(b):
+        try:
+            return hiring(b, cfg, now), None
+        except ERRORS as e:
+            return None, f"{b['company']} job board: {e}"
+
+    for signal in cfg["signal"]:
+        for source, parse, url in requests_for(signal, cfg["market"]):
+            try:
+                try:
+                    items = list(parse(fetch(url)))
+                except urllib.error.HTTPError as e:
+                    if e.code != 429:
+                        raise
+                    time.sleep(30 * pause)  # asked to slow down: wait, then try once more
+                    items = list(parse(fetch(url)))
+                ok += 1
+            except ERRORS as e:
+                errors.append(f"{source} ({signal['name']}): {e}")
+                continue
+            finally:
+                time.sleep(pause)
+            for i in items:
+                result = score(i, signal, cfg, now)
+                if result and i["url"].startswith("https://"):
+                    rows.append({"score": result[0], "signal": signal["name"], "company": company(i["title"]),
+                                 "title": i["title"], "why": result[1], "source": i["source"],
+                                 "date": i["date"].isoformat(), "url": i["url"]})
+    if boards:
+        with ThreadPoolExecutor(6) as pool:
+            for row, error in pool.map(board, cfg["hiring"]["boards"]):
+                ok += error is None
+                rows += [row] if row else []
+                errors += [error] if error else []
+    return merge(rows), ok, errors
+
+
+def merge(rows):
+    """Many outlets report one event: keep the best row per company and signal."""
+    kept = []
+    for r in sorted(rows, key=lambda r: (r["score"], r["date"]), reverse=True):
+        if not any(k["signal"] == r["signal"] and (k["title"].lower() == r["title"].lower() or (
+                k["company"] and r["company"] and same_company(k["company"], r["company"]))) for k in kept):
+            kept.append(r)
+    return kept
+
+
+def write_csv(rows, path):
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(rows[0] if rows else [])
+        # A leading ' stops spreadsheets running a stranger's headline as a formula.
+        w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in r.values()] for r in rows])
+
+
+def encrypt(data, password):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.hashes import SHA256
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+    salt, iv, rounds = os.urandom(16), os.urandom(12), 600_000
+    aes = AESGCM(PBKDF2HMAC(SHA256(), 32, salt, rounds).derive(password.encode()))
+    b64 = lambda b: base64.b64encode(b).decode()
+    return {"salt": b64(salt), "iv": b64(iv), "rounds": rounds, "data": b64(aes.encrypt(iv, data, None))}
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("--config", default="config.toml")
+    a.add_argument("--csv", help="write a plain spreadsheet here instead of building the site")
+    args = a.parse_args()
+    password = os.environ.get("SITE_PASSWORD", "")
+    if not args.csv and len(password) < 14:
+        sys.exit("SITE_PASSWORD must be set and at least 14 characters. Nothing was published.")
+    cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8"))
+    now = datetime.now(timezone.utc)
+    rows, ok, errors = collect(cfg, now)
+    # Counts only: logs of a public repository are public.
+    print(f"{len(rows)} signals, {ok} sources worked, {len(errors)} failed")
+    for err in errors:
+        print("  failed:", err, file=sys.stderr)
+    if not rows:
+        return 1  # keep the last good site online
+    if args.csv:
+        write_csv(rows, args.csv)
+        return 0
+    site = Path("site")
+    site.mkdir(exist_ok=True)
+    shutil.copy("web/index.html", site)
+    payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows}
+    (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,61 @@
+import csv, json, sys, tempfile, tomllib, unittest
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import signals as s
+
+NOW = datetime.now(timezone.utc)
+CFG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
+
+
+def fake(url):
+    if "algolia" in url:
+        raise OSError("down")
+    rows = [("Fintech startup Acme raises $2M seed", 1), ("Acme Payments raises $2M", 1),
+            ("Acme share price raises eyebrows", 1), ("Oldco raises $9M", 30), ("=HYPERLINK raises $1M", 0)]
+    return ("<rss><channel>" + "".join(
+        f"<item><title>{t} - ET</title><link>https://example.com/{n}</link>"
+        f"<pubDate>{format_datetime(NOW - timedelta(days=d))}</pubDate><source>ET</source></item>"
+        for n, (t, d) in enumerate(rows)) + "</channel></rss>").encode()
+
+
+class T(unittest.TestCase):
+    def test_company(self):
+        for title, name in {
+            "Healthcare Startup Zoomedo Raises $350,000": "Zoomedo", "Jaipur healthtech Zoomedo raises $1M": "Zoomedo",
+            "Hyderabad’s Bharat Biotech appoints a CEO": "Bharat Biotech", "MCIA looking to hire Registrar": "MCIA",
+            "TVS Motor backed Norton Motorcycles appoints X as CEO": "Norton Motorcycles",
+            "After 1 lakh chargers in 18 months, Dynolt raises $5M": "Dynolt",
+            "This Farm Startup Raises $4M": "", "Why the market is falling": "", "India to hire 1,000 staff": "",
+        }.items():
+            self.assertEqual(s.company(title), name, title)
+
+    def test_same_company(self):
+        self.assertTrue(s.same_company("Norton", "Norton Motorcycles"))
+        self.assertTrue(s.same_company("Cellecor Gadgets Limited", "Cellecor Gadgets"))
+        self.assertFalse(s.same_company("TVS Electronics", "TVS Motor"))
+
+    def test_collect(self):
+        rows, _, errors = s.collect(CFG, NOW, fake, 0, boards=False)
+        self.assertEqual([r["company"] for r in rows], ["Acme", "=HYPERLINK"])
+        self.assertTrue(errors)
+        with tempfile.TemporaryDirectory() as d:
+            s.write_csv(rows, f"{d}/x.csv")
+            with open(f"{d}/x.csv", encoding="utf-8-sig") as f:
+                self.assertTrue(any(r["title"].startswith("'=") for r in csv.DictReader(f)))
+
+    def test_hiring(self):
+        real, new = s.get, NOW - timedelta(days=1)
+        job = lambda t, place, when: {"title": t, "location": place, "publishedAt": when.isoformat(), "address": None}
+        s.get = lambda url: json.dumps({"jobs": [job("SDR", "Pune", new), job("AE", "London", new),
+                                                 job("Old", "Pune", NOW - timedelta(days=90))]}).encode()
+        try:
+            row = s.hiring({"company": "Acme", "on": "ashby", "board": "acme"}, CFG, NOW)
+        finally:
+            s.get = real
+        self.assertEqual(row["title"], "Acme opened 1 role in India: SDR")
+
+
+unittest.main()
