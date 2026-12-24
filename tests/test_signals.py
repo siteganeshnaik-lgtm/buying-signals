@@ -11,9 +11,9 @@ CFG = tomllib.loads((ROOT / "config.toml").read_text(encoding="utf-8"))
 
 
 def fake(url):
-    if "algolia" in url:
+    if "GCC" in url:
         raise OSError("down")
-    rows = [("Fintech startup Acme raises $2M seed", 1), ("Acme Payments raises $2M", 1),
+    rows = [("Chennai startup Acme raises $2M", 1), ("Acme Payments raises $2M", 1), ("Farco raises $5M in Jaipur", 1),
             ("Acme share price raises eyebrows", 1), ("Oldco raises $9M", 30), ("=HYPERLINK raises $1M", 0)]
     return ("<rss><channel>" + "".join(
         f"<item><title>{t} - ET</title><link>https://example.com/{n}</link>"
@@ -49,13 +49,13 @@ class T(unittest.TestCase):
     def test_hiring(self):
         real, new = s.get, NOW - timedelta(days=1)
         job = lambda t, place, when: {"title": t, "location": place, "publishedAt": when.isoformat(), "address": None}
-        s.get = lambda url: json.dumps({"jobs": [job("SDR", "Pune", new), job("AE", "London", new),
-                                                 job("Old", "Pune", NOW - timedelta(days=90))]}).encode()
+        s.get = lambda url: json.dumps({"jobs": [job("SDR", "Chennai", new), job("SDR", "Kochi", new), job("AE", "London", new),
+                                                 job("Old", "Chennai", NOW - timedelta(days=90))]}).encode()
         try:
             row = s.hiring({"company": "Acme", "on": "ashby", "board": "acme"}, CFG, NOW)
         finally:
             s.get = real
-        self.assertEqual(row["title"], "Acme opened 1 role in India: SDR")
+        self.assertEqual(row["title"], "Acme opened 2 roles in South India: SDR")
 
 
 unittest.main()

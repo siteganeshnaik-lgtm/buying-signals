@@ -16,9 +16,8 @@ from pathlib import Path
 
 ATOM = "{http://www.w3.org/2005/Atom}"
 VERBS = (r"raises?|raised|secures?|secured|bags|closes|opens|expands|enters|launches|"
-         r"appoints|names|plans|to hire|to open|to expand|hires|gets|receives|announces|sets up|acquires")
-PLACES = re.compile(r"\b(india|bengaluru|bangalore|mumbai|delhi|gurugram|gurgaon|noida|hyderabad|chennai|pune|"
-                    r"kolkata|jaipur|ahmedabad|kochi|coimbatore|indore|chandigarh)\b", re.I)
+         r"appoints|names|plans|to hire|to open|to expand|hires|gets|receives|announces|sets up|to set up|acquires|inaugurates|"
+         r"to add|to recruit|will hire|celebrates|completes|marks|ramps up|doubles|elevates|ropes in")
 
 
 def get(url):
@@ -111,12 +110,18 @@ def score(item, signal, cfg, now):
         return None
     if signal.get("need_company") and not company(item["title"]):
         return None
+    m = cfg["market"]
+    near = [w for w in m["inside"] if has(w, body)]
+    if not near and any(has(w, body) for w in m["outside"]):
+        return None
     fit = [w for w in s["fit_words"] if has(w, body)]
     fresh = round(20 * (1 - age / cfg["market"]["max_age_days"]))
     why = [f"{signal['name']} signal", f"{age:.0f} days old" if age >= 1 else "today"]
     if fit:
         why.append("matches " + ", ".join(fit))
-    return min(100, signal["weight"] + fresh + min(3, len(fit)) * s["fit_points"]), "; ".join(why)
+    if near:
+        why.append("in " + near[0])
+    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"]), "; ".join(why)
 
 
 def lever_jobs(board):
@@ -144,13 +149,13 @@ def hiring(b, cfg, now):
     """One row per company: the openings it published in the chosen period, on its own job board."""
     h, (read, base) = cfg["hiring"], BOARDS[b["on"]]
     roles = [(when, title.strip()) for title, place, when in read(b["board"])
-             if 0 <= (now - when).total_seconds() < h["days"] * 86400 and PLACES.search(place)
+             if 0 <= (now - when).total_seconds() < h["days"] * 86400 and any(has(w, place) for w in cfg["market"]["inside"])
              and (not h["roles"] or any(has(w, title) for w in h["roles"]))]
-    if not roles:
+    if len(roles) < h["min_roles"]:
         return None
     roles.sort(reverse=True)
     names = list(dict.fromkeys(t for _, t in roles))
-    title = f"{b['company']} opened {len(roles)} role{'s' * (len(roles) > 1)} in India: " + ", ".join(names[:4])
+    title = f"{b['company']} opened {len(roles)} role{'s' * (len(roles) > 1)} in {cfg['market']['region']}: " + ", ".join(names[:4])
     fresh = round(20 * (1 - (now - roles[0][0]).total_seconds() / 86400 / h["days"]))
     return {"score": min(100, h["weight"] + fresh + min(20, 2 * len(roles))), "signal": "Hiring",
             "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),

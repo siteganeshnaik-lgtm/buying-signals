@@ -1,78 +1,109 @@
 # Edit this file to change what is tracked. No code changes needed.
+# This file is public: keep private business plans out of it.
 [market]
 country = "IN"          # Google News edition
 language = "en"
-place = "India"         # added to news searches; "" for worldwide
-max_age_days = 7
+max_age_days = 14
+# Added to every news search.
+place = '(Bengaluru OR Bangalore OR Chennai OR Hyderabad OR Coimbatore OR Kochi OR Mysuru OR Visakhapatnam OR "Tamil Nadu" OR Karnataka OR Kerala OR Telangana)'
+region = "South India"
+# Job openings count only in these places. Headlines naming one score higher.
+inside = ["Bengaluru", "Bangalore", "Karnataka", "Mysuru", "Mysore", "Mangaluru", "Hubballi", "Chennai", "Tamil Nadu",
+          "Coimbatore", "Hosur", "Madurai", "Tiruchirappalli", "Trichy", "Salem", "Hyderabad", "Telangana", "Andhra",
+          "Andhra Pradesh", "Visakhapatnam", "Vizag", "Vijayawada", "Kerala", "Kochi", "Thiruvananthapuram", "Trivandrum",
+          "Kozhikode", "Puducherry", "South India"]
+# Headlines naming one of these, and none of the places above, are dropped.
+outside = ["Mumbai", "Navi Mumbai", "Pune", "Nagpur", "Maharashtra", "Delhi", "Noida", "Gurugram", "Gurgaon", "Haryana",
+           "Jaipur", "Rajasthan", "Ahmedabad", "Gujarat", "Surat", "Kolkata", "Lucknow", "Uttar Pradesh", "Indore", "Bhopal",
+           "Madhya Pradesh", "Punjab", "Chandigarh", "Bihar", "Odisha", "Assam", "Karachi", "Pakistan", "Nepal", "Bangladesh",
+           "Texas", "US facility", "Berlin", "Abu Dhabi", "Dubai", "Mexico", "Thailand", "Ohio"]
 
 [score]
-# Words that describe a good customer. Each match adds points.
-# PLACEHOLDER until Ninai Works' offer is confirmed.
-fit_words = ["startup", "SaaS", "D2C", "clinic", "manufacturer"]
-fit_points = 10
+region_points = 15      # headline names a place in the region
+fit_words = ["employees", "engineers", "freshers", "campus", "headcount", "workforce", "new office", "global capability centre", "global capability center", "GCC"]
+fit_points = 5          # for each word, up to three
+hot = 75                # at or above this is highlighted
 # Results containing these are dropped.
-ignore_words = ["stock price", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder",
-                "assembly", "coach", "recruitment drive", "airport", "fund at", "second fund",
-                "funding wrap", "funding roundup", "varsities", "high court"]
-hot = 75                # at or above this is marked HOT
-
-[[signal]]
-name = "Funding"
-weight = 60
-news = ['startup (raises OR secures) ("seed" OR "pre-series A" OR "series A" OR "series B")']
-must = ["raises", "raised", "secures", "secured", "bags", "funding", "closes"]
-
-[[signal]]
-name = "Expansion"
-weight = 50
-news = ['company ("opens new office" OR "expands operations" OR "new facility" OR "enters market")']
-must = ["opens", "to open", "expands", "enters", "sets up"]
-need_company = true     # drop headlines where no company name can be read
+ignore_words = ["stock price", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder", "assembly", "coach",
+                "airport", "fund at", "second fund", "funding wrap", "funding roundup", "varsities", "high court",
+                "constable", "teachers", "sarkari", "vacancies", "recruitment 2026", "recruitment 2027", "railway", "minister",
+                "MLA", "RTC", "government to hire", "govt to hire", "arrested", "layoffs", "lays off", "temple",
+                "homeless", "municipal", "chennai corporation"]
 
 [[signal]]
 name = "Hiring"
+weight = 60
+news = ['("to hire" OR "plans to hire" OR "hiring spree" OR "to add" OR "campus hiring") (employees OR engineers OR freshers)']
+must = ["to hire", "to recruit", "to add", "hiring spree", "campus hiring", "hires", "will hire", "plans to hire"]
+need_company = true     # drop headlines where no company name can be read
+
+[[signal]]
+name = "New office"
+weight = 60
+news = ['("opens new office" OR "new campus" OR "opens office" OR "innovation centre" OR "development centre" OR "expands operations")',
+        '("global capability centre" OR "global capability center" OR GCC) (opens OR launches OR inaugurates OR "sets up")']
+must = ["opens", "to open", "expands", "inaugurates", "sets up", "to set up", "launches"]
+need_company = true
+
+[[signal]]
+name = "Funding"
 weight = 50
-news = ['company ("to hire" OR "plans to hire" OR "hiring spree")']
-must = ["to hire", "hiring spree"]
+news = ['startup (raises OR secures) ("pre-series A" OR "series A" OR "series B" OR "series C" OR crore)']
+must = ["raises", "raised", "secures", "secured", "bags", "closes"]
 need_company = true
 
 [[signal]]
-name = "Leadership change"
+name = "New HR leader"
+weight = 60
+news = ['(appoints OR names) (CHRO OR "chief human resources officer" OR "chief people officer" OR "HR head" OR "head of HR")']
+must = ["CHRO", "chief human resources officer", "chief human resource officer", "chief people officer", "HR head", "head of HR", "head HR", "people officer"]
+need_company = true
+
+[[signal]]
+name = "Milestone"
 weight = 45
-news = ['company (appoints OR "names new") (CEO OR CMO OR CTO OR "head of sales")']
-must = ["appoints", "names"]
+news = ['company (celebrates OR completes OR marks) (anniversary OR "years of" OR "great place to work")']
+must = ["celebrates", "completes", "marks"]
 need_company = true
-
-[[signal]]
-name = "Asking for help"
-weight = 70
-# Reddit is off: it is not reachable from Claude's cloud. Uncomment to use it on your own computer.
-# reddit = ['"looking for an agency" India', '"can anyone recommend" software business India']
-hackernews = ['"looking for an agency"', '"recommend an agency"', '"looking for a freelancer"']
-must = ["looking for an agency", "recommend an agency", "looking for a freelancer", "can anyone recommend"]
 
 # Openings on companies' own public job boards.
 # To add one, open its careers page: the link shows the service and the board name,
-# e.g. jobs.lever.co/paytm -> on = "lever", board = "paytm".
+# e.g. jobs.lever.co/meesho -> on = "lever", board = "meesho".
 [hiring]
 weight = 50
-days = 14
+days = 30
+min_roles = 2           # skip companies with fewer new openings than this
 roles = []              # e.g. ["marketing", "sales"] to count only those roles; [] counts all
 boards = [
-  { company = "Paytm", on = "lever", board = "paytm" },
   { company = "Meesho", on = "lever", board = "meesho" },
   { company = "CRED", on = "lever", board = "cred" },
   { company = "Zeta", on = "lever", board = "zeta" },
   { company = "Hevo Data", on = "lever", board = "hevodata" },
   { company = "Gushwork", on = "lever", board = "gushwork" },
+  { company = "FamPay", on = "lever", board = "fampay" },
+  { company = "MindTickle", on = "lever", board = "mindtickle" },
   { company = "Sarvam", on = "ashby", board = "sarvam" },
   { company = "Reo.Dev", on = "ashby", board = "reo-dev" },
   { company = "Meraki Labs", on = "ashby", board = "Meraki-Labs" },
   { company = "Coram AI", on = "ashby", board = "coram-ai" },
-  { company = "Atlan", on = "ashby", board = "atlan" },
+  { company = "Tekion", on = "ashby", board = "tekion" },
   { company = "Razorpay", on = "greenhouse", board = "razorpaysoftwareprivatelimited" },
   { company = "Groww", on = "greenhouse", board = "groww" },
   { company = "slice", on = "greenhouse", board = "slice" },
-  { company = "Druva", on = "greenhouse", board = "druva" },
+  { company = "Observe.AI", on = "greenhouse", board = "observeai" },
+  { company = "HighRadius", on = "greenhouse", board = "highradius" },
+  { company = "Zenoti", on = "greenhouse", board = "zenoti" },
+  { company = "InMobi", on = "greenhouse", board = "inmobi" },
+  { company = "Glance", on = "greenhouse", board = "glance" },
+  { company = "Okta", on = "greenhouse", board = "okta" },
+  { company = "Zscaler", on = "greenhouse", board = "zscaler" },
+  { company = "Stripe", on = "greenhouse", board = "stripe" },
+  { company = "Rubrik", on = "greenhouse", board = "rubrik" },
+  { company = "Databricks", on = "greenhouse", board = "databricks" },
+  { company = "MongoDB", on = "greenhouse", board = "mongodb" },
+  { company = "Celonis", on = "greenhouse", board = "celonis" },
+  { company = "Netskope", on = "greenhouse", board = "netskope" },
+  { company = "Toast", on = "greenhouse", board = "toast" },
+  { company = "Samsara", on = "greenhouse", board = "samsara" },
   { company = "Mixpanel", on = "greenhouse", board = "mixpanel" },
 ]
