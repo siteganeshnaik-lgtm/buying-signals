@@ -333,6 +333,11 @@ def load_events(path="events.json", now=None):
             print(f"{len(checked)} events, {len(events['news'])} more spotted in the news, {failed} event searches failed")
         except Exception as err:
             print(f"::warning::Event news not included: {type(err).__name__}")
+        try:
+            import event_history
+            events["changes"] = event_history.changes(path)
+        except Exception as err:
+            print(f"::warning::Event changes not included: {type(err).__name__}")
     return events
 
 
@@ -369,6 +374,7 @@ def main():
     site = Path("site")
     site.mkdir(exist_ok=True)
     shutil.copy("web/index.html", site)
+    shutil.copy("web/team.js", site)
     payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows, "events": load_events(now=now)}
     (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
     if sheet := os.environ.get("SHEET_WEBHOOK", "").strip():

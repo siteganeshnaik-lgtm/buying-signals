@@ -39,6 +39,12 @@ class EventNews(unittest.TestCase):
         found, failed = n.find(listed, NOW, fetch=lambda url: f"<rss><channel>{feed}</channel></rss>".encode(), pause=0)
         self.assertEqual(([f["start"] for f in found], failed), (["2027-01-12"], 0))
 
+    def test_searches_for_organisers_already_listed(self):
+        listed = [{"name": x, "organiser": f"{x} Fairs, with others"} for x in "ABCDE"] + [{"name": "F", "organiser": None}]
+        first, later = (n.organisers(listed, NOW.replace(hour=h)) for h in (0, 1))
+        self.assertEqual((len(first), len(set(first + later))), (4, 5))
+        self.assertTrue(first[0].endswith("fair)") and " Fairs\"" in first[0])
+
     def test_failed_search_is_counted(self):
         def broken(url):
             raise OSError

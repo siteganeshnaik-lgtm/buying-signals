@@ -1,0 +1,178 @@
+// Team notes for events: owner, notes, result, people met and follow-ups. Uses the helpers in index.html.
+// Everything is kept in this browser. It is also shared through the team's Google Sheet when data.sheet.post holds its address.
+let team = {plans: {}, people: {}}, me = localStorage.me || "", lessons = null, syncState = "", pipeline = null, syncing = false;
+try { team = {...team, ...JSON.parse(localStorage.team || "{}")} } catch {}
+let unsent = new Set();
+try { unsent = new Set(JSON.parse(localStorage.unsent || "[]")) } catch {}
+// Marks made before team notes existed.
+for (const [name, status] of Object.entries(evMarks)) if (status && !team.plans[name]) { team.plans[name] = {status, at: 1}; unsent.add("plans|" + name) }
+const RESULTS = ["Order or enquiry", "Good contacts", "Not useful"];
+const openPlans = new Set(), drafts = {};
+
+function keep() {
+  for (const [name, p] of Object.entries(team.plans)) evMarks[name] = p.status || "";
+  localStorage.team = JSON.stringify(team); localStorage.eventMarks = JSON.stringify(evMarks);
+  localStorage.unsent = JSON.stringify([...unsent]); lessons = null;
+}
+let timer;
+function change(kind, key, values) {
+  const old = team[kind][key] || {};
+  // Always newer than the copy it replaces, even if another computer's clock runs ahead.
+  team[kind][key] = {...old, ...values, by: me, at: Math.max(Date.now(), (old.at || 0) + 1)};
+  unsent.add(kind + "|" + key); keep();
+  clearTimeout(timer); timer = setTimeout(sync, 1500);
+}
+const people = () => Object.entries(team.people).filter(([, p]) => !p.gone).map(([key, p]) => ({...p, key}));
+const planOf = e => team.plans[e.name] || {};
+const names = () => [...new Set([me, ...Object.values(team.plans).map(p => p.owner), ...people().map(p => p.owner)].filter(Boolean))].sort();
+
+async function sync() {
+  if (!data?.sheet?.post || syncing) return;
+  syncing = true;
+  const sent = [...unsent].map(k => { const [kind, ...rest] = k.split("|"), key = rest.join("|"); return {k, kind, key, value: team[kind][key]} }).filter(x => x.value).slice(0, 200);
+  try {
+    const pack = kind => sent.filter(x => x.kind === kind).map(x => ({...x.value, key: x.key}));
+    // Plain text, because Google's script cannot answer the check browsers make before sending JSON.
+    const res = await fetch(data.sheet.post, {method: "POST", body: JSON.stringify({team: {plans: pack("plans"), people: pack("people")}})});
+    const answer = await res.json();
+    if (!answer.ok || !answer.team) throw Error("The sheet did not accept the notes");
+    for (const x of sent) if (team[x.kind][x.key].at === x.value.at) unsent.delete(x.k);
+    let fresh = false;
+    for (const kind of ["plans", "people"]) for (const {key, ...value} of answer.team[kind]) {
+      const mine = team[kind][key];
+      if (unsent.has(kind + "|" + key) || (mine && mine.at > value.at)) continue;
+      if (JSON.stringify(mine) !== JSON.stringify(value)) { team[kind][key] = value; fresh = true }
+    }
+    pipeline = answer.team.pipeline || null;
+    keep(); syncState = "Shared with your team through the Google Sheet.";
+    if (fresh && !typing()) { drawEvents(); drawReport() }
+  } catch { syncState = "Not shared yet. The app will try again by itself." }
+  syncing = false; showSync();
+  if (unsent.size && syncState.startsWith("Shared")) { clearTimeout(timer); timer = setTimeout(sync, 1500) }
+}
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut");
+function showSync() { $("rpSync").textContent = data?.sheet?.post ? syncState || "Connecting to the Google Sheet…" : "Team notes are kept in this browser only." }
+
+// What the team's own choices and results say about a type of event or a city.
+const worth = (name, p) => ({"Order or enquiry": 4, "Good contacts": 2, "Not useful": -3}[p.result] ?? {Going: 1, Contacted: 1, Skipped: -1}[p.status] ?? 0)
+  + Math.min(2, people().filter(x => x.event === name).length / 2);
+function learned(e) {
+  if (!lessons) {
+    lessons = {own: {}, sum: {}};
+    for (const o of events()) {
+      const p = team.plans[o.name]; if (!p) continue;
+      const v = worth(o.name, p); if (!v) continue;
+      lessons.own[o.name] = v;
+      for (const g of [o.kind, o.city]) { const s = lessons.sum[g] ||= {n: 0, v: 0}; s.n++; s.v += v }
+    }
+  }
+  const own = lessons.own[e.name] || 0;
+  return [[e.kind, 10, `${e.kind} events`], [e.city, 6, `events in ${e.city}`]].flatMap(([g, most, text]) => {
+    const s = lessons.sum[g]; if (!s) return [];
+    const n = s.n - (own ? 1 : 0); // an event must not raise its own score
+    if (n < 2) return [];          // one event is not a pattern
+    const p = Math.round(Math.max(-most, Math.min(most, (s.v - own) / (n + 2) * 5)));
+    return p ? [[p, `${p > 0 ? "+" : "−"}${Math.abs(p)} because your team ${p > 0 ? "does well with" : "gets little from"} ${text}`]] : [];
+  });
+}
+
+function field(label, tag, value, set, options) {
+  const box = el("label", "field", label), x = el(tag, "", "");
+  if (options) for (const [v, t] of options) x.add(new Option(t, v));
+  x.value = value || ""; x.onchange = () => set(x.value.trim()); box.append(x); return [box, x];
+}
+function who(value, set) { const [box, x] = field("Owner", "input", value, set); x.setAttribute("list", "teamNames"); x.maxLength = 60; return box }
+function button(text, act) { const b = el("button", "", text); b.type = "button"; b.onclick = act; return b }
+function dated(label, value, set) { const [box, x] = field(label, "input", "", set); x.type = "date"; x.value = value || ""; return box }
+
+function teamPlan(e) {
+  const p = planOf(e), box = el("div", "team", ""), grid = el("div", "grid", ""), put = k => v => change("plans", e.name, {[k]: v});
+  const [result] = field("Result", "select", p.result, put("result"), [["", "Not known yet"], ...RESULTS.map(r => [r, r])]);
+  const [note, area] = field("Notes", "textarea", p.note, put("note")); area.maxLength = 900; note.classList.add("wide");
+  grid.append(who(p.owner, put("owner")), dated("Next follow-up", p.follow, put("follow")), result, note);
+  const list = el("div", "", ""), again = () => {
+    const met = people().filter(x => x.event === e.name);
+    list.replaceChildren(el("p", "name", met.length ? `People met (${met.length})` : "People met"), ...met.map(x => personLine(x, again)));
+  };
+  again(); box.append(grid, list, personForm(e.name, again)); return box;
+}
+function personLine(p, again) {
+  const box = el("div", "person", ""), act = el("div", "acts", "");
+  const late = p.next && !p.done && day(p.next) < today();
+  box.append(el("div", "", [p.name, p.role, p.company].filter(Boolean).join(", ")),
+    el("div", late ? "hot" : "soft", [p.done ? "Followed up" : p.next ? (late ? "Late, was due " : "Follow up ") + short(day(p.next)) : "", p.owner && "Owner: " + p.owner, p.phone, p.email, p.note].filter(Boolean).join(" · ")));
+  const open = (text, href) => { const a = el("a", "", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } act.append(a) };
+  const hello = `Hi ${p.name.split(" ")[0]}, it was good to meet you${p.event ? " at " + p.event : ""}. When is a good time to talk this week?`;
+  const digits = (p.phone || "").replace(/\D/g, "").replace(/^0+/, "");
+  // Ten digits is an Indian number without its country code.
+  if (digits.length >= 10) { open("Call", "tel:+" + (digits.length === 10 ? "91" : "") + digits); open("WhatsApp", "https://wa.me/" + (digits.length === 10 ? "91" : "") + digits + "?text=" + encodeURIComponent(hello)) }
+  if (/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(p.email || "")) open("Email", `mailto:${encodeURIComponent(p.email).replace("%40", "@")}?subject=${encodeURIComponent("Good to meet you" + (p.event ? " at " + p.event : ""))}&body=${encodeURIComponent(hello)}`);
+  if (!p.done) act.append(button("Done", () => { change("people", p.key, {done: true}); again() }));
+  act.append(button("Remind in a week", () => { change("people", p.key, {done: false, next: iso(add(today(), 7))}); again() }));
+  act.append(button("Remove", () => { change("people", p.key, {gone: true}); again() }));
+  box.append(act); return box;
+}
+function personForm(event, again) {
+  const form = el("form", "grid", ""), d = drafts[event] ||= {}, inputs = {};
+  for (const [k, label, type, need] of [["name", "Name", "text", true], ["company", "Company", "text"], ["role", "Job title", "text"], ["phone", "Phone", "tel"], ["email", "Email", "email"], ["note", "What they need", "text"]]) {
+    const [box, x] = field(label, "input", d[k], () => {}); x.type = type; x.required = !!need; x.maxLength = 200; x.oninput = () => { d[k] = x.value }; inputs[k] = x; form.append(box);
+  }
+  const b = el("button", "main", "Add person"); form.append(b);
+  form.onsubmit = s => {
+    s.preventDefault();
+    const e = events().find(o => o.name === event), start = e?.end && day(e.end) > today() ? day(e.end) : today();
+    const p = Object.fromEntries(Object.entries(inputs).map(([k, x]) => [k, x.value.trim()]));
+    if (!p.name) return;
+    change("people", crypto.randomUUID(), {...p, event, owner: me || planOf({name: event}).owner || "", next: iso(add(start, 1)), done: false});
+    drafts[event] = {}; for (const k in d) delete d[k];
+    for (const x of Object.values(inputs)) x.value = ""; again(); inputs.name.focus();
+  };
+  return form;
+}
+
+const mine = o => !$("rpWho").value || o === $("rpWho").value;
+const late = () => people().filter(p => !p.done && p.next && day(p.next) <= today() && mine(p.owner)).sort((a, b) => a.next < b.next ? -1 : 1);
+const plansDue = () => Object.entries(team.plans).filter(([, p]) => p.follow && p.status !== "Skipped" && day(p.follow) <= today() && mine(p.owner));
+// The team's part of the report. Each item is a heading and a list of ready elements.
+function teamReport() {
+  const have = [...$("rpWho").options].map(o => o.value);
+  for (const n of names()) if (!have.includes(n)) $("rpWho").add(new Option(n));
+  $("teamNames").replaceChildren(...names().map(n => new Option(n)));
+  const parts = [], text = (name, ...rest) => { const b = el("div", "", ""); b.append(el("div", "name", name), ...rest.filter(Boolean).map(t => el("p", "soft", t))); return b };
+  const again = () => drawReport(), due = late(), plans = plansDue();
+  parts.push(["To do today", [...due.map(p => personLine(p, again)),
+    ...plans.map(([name, p]) => { const b = text("Event follow-up: " + name, p.owner && "Owner: " + p.owner, p.note), a = el("div", "acts", "");
+      a.append(button("Done", () => { change("plans", name, {follow: ""}); again() }), button("Remind in a week", () => { change("plans", name, {follow: iso(add(today(), 7))}); again() })); b.append(a); return b })]]);
+  if (!parts[0][1].length) parts[0][1] = [text("Nothing is due today.")];
+  const coming = people().filter(p => !p.done && p.next && day(p.next) > today() && mine(p.owner)).sort((a, b) => a.next < b.next ? -1 : 1);
+  parts.push(["Coming follow-ups", coming.slice(0, 15).map(p => personLine(p, again))]);
+  parts.push(["Who is doing what", names().map(n => { const own = Object.values(team.plans).filter(p => p.owner === n), met = people().filter(p => p.owner === n);
+    const slow = met.filter(p => !p.done && p.next && day(p.next) < today()).length;
+    return text(n, `${own.filter(p => p.status !== "Skipped").length} events, ${met.length} people met, ${met.filter(p => p.done).length} followed up` + (slow ? `, ${slow} late` : "") + ".") })]);
+  if (pipeline) {
+    parts.push(["Company pipeline from the Google Sheet", [text(Object.entries(pipeline.status).map(([s, n]) => `${s}: ${n}`).join(" · "))]]);
+    parts.push(["Signals that bring replies", Object.entries(pipeline.signals).filter(([, s]) => s.tried >= 3).sort((a, b) => b[1].good / b[1].tried - a[1].good / a[1].tried)
+      .map(([name, s]) => text(name, `${s.good} of ${s.tried} contacted companies replied or went further.`))]);
+  }
+  const kinds = {}; for (const e of events()) { const v = learned({name: "", kind: e.kind, city: e.city}); for (const [, why] of v) kinds[why] = 1 }
+  parts.push(["What the app has learned from your team", Object.keys(kinds).length ? Object.keys(kinds).map(w => text("Score " + w + ".")) : [text("Not enough yet.", "Mark events and choose a result after each visit. Two or more of the same type or city start to move the scores.")]]);
+  parts.push(["What changed in the events list", (data.events.changes || []).slice(0, 10).map(c => text(c.name, `${short(day(c.on))}: ${c.what}.`))]);
+  return parts;
+}
+function summary() {
+  const list = inReport(), going = list.filter(e => evMarks[e.name] === "Going"), pick = going.length ? going : byScore(list).slice(0, 3), met = people();
+  return [`Events update, ${short(today())}`, `${going.length} events marked Going in the next ${$("rpDays").value} days. ${met.length} people met, ${met.filter(p => !p.done && p.next && day(p.next) < today()).length} follow-ups late.`,
+    going.length ? "Going to:" : "Best events coming up:", ...pick.slice(0, 5).map(e => `- ${e.name}, ${e.city}, ${when(e)}${e.official ? "" : " (date to confirm)"}${planOf(e).owner ? ", " + planOf(e).owner : ""}`),
+    "Companies to contact first:", ...leads().slice(0, 5).map(r => `- ${r.company}: ${r.signals.join(", ").toLowerCase()}`)].join("\n");
+}
+const PEOPLE_COLS = ["name", "company", "role", "phone", "email", "event", "owner", "next", "done", "note"];
+$("me").value = me;
+$("me").onchange = () => { me = localStorage.me = $("me").value.trim(); drawReport() };
+$("rpWho").oninput = () => drawReport();
+$("rpPeople").onclick = () => download("people-met.csv", PEOPLE_COLS, people().map(p => ({...p, done: p.done ? "Yes" : "No"})));
+$("rpCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText(summary()); $("rpCopy").textContent = "Copied" } catch { $("rpCopy").textContent = "Could not copy" }
+  setTimeout(() => { $("rpCopy").textContent = "Copy short summary" }, 2000);
+};
+keep();
+setInterval(() => { if (!document.hidden) sync() }, 2 * 60 * 1000);

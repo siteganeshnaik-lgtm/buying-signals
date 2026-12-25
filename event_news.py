@@ -89,10 +89,17 @@ def read(item, now):
             "source": item["source"], "url": item["url"], "published": published.isoformat()}
 
 
+def organisers(events, now, count=4):
+    """Searches for a few organisers already on the list, a different few each hour, so the search widens as the list grows."""
+    names = sorted({re.split(r",| with | and |\(", e.get("organiser") or "")[0].strip().replace('"', "") for e in events} - {""})
+    first = int(now.timestamp() // 3600) * count
+    return [f'"{names[(first + i) % len(names)]}" (expo OR exhibition OR summit OR conclave OR conference OR fair)' for i in range(min(count, len(names)))]
+
+
 def find(events, now, fetch=get, pause=1):
     """Return (leads, number of searches that failed)."""
     leads, found, failed = [], [], 0
-    for s in SEARCHES:
+    for s in SEARCHES + organisers(events, now):
         url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
             {"q": f"{s} {PLACES} when:45d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
         try:

@@ -32,11 +32,17 @@ After you sign in, **Events** lists upcoming expos, trade fairs and HR meetups i
 
 **Report** sums up the best events, trips, companies and next steps for the period you choose, with PDF, Excel and calendar downloads.
 
+**Team notes** (`web/team.js`): each event can have an owner, a follow-up date, a result, notes and the people met there. The Report tab shows what is due, who is doing what and a short summary to copy.
+- Notes are kept in the browser. When the encrypted data holds the address of the sheet's script, they are also shared through the Google Sheet, never through this repository.
+- Scores learn from the team: once two or more events of the same type or city have a status or result, similar events move up or down by at most 10 and 6 points. The reason is always shown.
+- `event_history.py` lists what changed in `events.json`, read from this repository's own history. Do not rename events, because notes are matched by name.
+- `event_news.py` also searches for a few organisers already on the list, a different few each hour, so the search widens as the list grows.
+
 In a public repository anyone can read `events.json`, so keep private notes out of it.
 
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.
 - Priority A, B or C comes from how strong and recent the signals are, not from any private information.
-- Contacted and Skipped marks are saved only in the browser you use.
+- Marks on companies are saved in the browser you use.
 - Company names are read from headlines and can be wrong. Check before you contact anyone.
 - GitHub pauses scheduled runs after 60 days with no change to a public repository. Re-enable it in the Actions tab.

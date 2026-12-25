@@ -12,12 +12,14 @@ jobs:
     environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # event_history.py reads earlier versions of events.json
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
       - run: pip install "cryptography>=44"
       - run: python tests/test_signals.py
       - run: python tests/test_jobsites.py
       - run: python tests/test_event_news.py
+      - run: python tests/test_event_history.py
       - run: python tests/test_events.py
         continue-on-error: true   # a bad events edit must not stop the signals
       - run: python signals.py
