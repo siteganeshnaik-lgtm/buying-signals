@@ -33,6 +33,7 @@ After you sign in, **Events** lists upcoming expos, trade fairs and HR meetups i
 **Report** sums up the best events, trips, companies and next steps for the period you choose, with PDF, Excel and calendar downloads.
 
 **Team notes** (`web/team.js`): each event can have an owner, a follow-up date, a result, notes and the people met there. The Report tab shows what is due, who is doing what and a short summary to copy.
+- Staff and partners are added under "Your team" in Report. Owners are chosen from that list. It is a list of names, not separate logins: everyone uses the same password.
 - Notes are kept in the browser. When the encrypted data holds the address of the sheet's script, they are also shared through the Google Sheet, never through this repository.
 - Scores learn from the team: once two or more events of the same type or city have a status or result, similar events move up or down by at most 10 and 6 points. The reason is always shown.
 - `event_history.py` lists what changed in `events.json`, read from this repository's own history. Do not rename events, because notes are matched by name.

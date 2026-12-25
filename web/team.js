@@ -1,6 +1,6 @@
 // Team notes for events: owner, notes, result, people met and follow-ups. Uses the helpers in index.html.
 // Everything is kept in this browser. It is also shared through the team's Google Sheet when data.sheet.post holds its address.
-let team = {plans: {}, people: {}}, me = localStorage.me || "", lessons = null, syncState = "", pipeline = null, syncing = false;
+let team = {plans: {}, people: {}, members: {}}, me = localStorage.me || "", lessons = null, syncState = "", pipeline = null, syncing = false;
 try { team = {...team, ...JSON.parse(localStorage.team || "{}")} } catch {}
 let unsent = new Set();
 try { unsent = new Set(JSON.parse(localStorage.unsent || "[]")) } catch {}
@@ -24,7 +24,9 @@ function change(kind, key, values) {
 }
 const people = () => Object.entries(team.people).filter(([, p]) => !p.gone).map(([key, p]) => ({...p, key}));
 const planOf = e => team.plans[e.name] || {};
-const names = () => [...new Set([me, ...Object.values(team.plans).map(p => p.owner), ...people().map(p => p.owner)].filter(Boolean))].sort();
+const members = () => Object.entries(team.members).filter(([, m]) => !m.gone).map(([key, m]) => ({...m, key})).sort((a, b) => a.name.localeCompare(b.name));
+// The team list, plus anyone who still owns work after leaving it.
+const names = () => [...new Set([...members().map(m => m.name), ...Object.values(team.plans).map(p => p.owner), ...people().map(p => p.owner)].filter(Boolean))].sort();
 
 async function sync() {
   if (!data?.sheet?.post || syncing) return;
@@ -33,12 +35,12 @@ async function sync() {
   try {
     const pack = kind => sent.filter(x => x.kind === kind).map(x => ({...x.value, key: x.key}));
     // Plain text, because Google's script cannot answer the check browsers make before sending JSON.
-    const res = await fetch(data.sheet.post, {method: "POST", body: JSON.stringify({team: {plans: pack("plans"), people: pack("people")}})});
+    const res = await fetch(data.sheet.post, {method: "POST", body: JSON.stringify({team: {plans: pack("plans"), people: pack("people"), members: pack("members")}})});
     const answer = await res.json();
     if (!answer.ok || !answer.team) throw Error("The sheet did not accept the notes");
     for (const x of sent) if (team[x.kind][x.key].at === x.value.at) unsent.delete(x.k);
     let fresh = false;
-    for (const kind of ["plans", "people"]) for (const {key, ...value} of answer.team[kind]) {
+    for (const kind of Object.keys(team)) for (const {key, ...value} of answer.team[kind] || []) {
       const mine = team[kind][key];
       if (unsent.has(kind + "|" + key) || (mine && mine.at > value.at)) continue;
       if (JSON.stringify(mine) !== JSON.stringify(value)) { team[kind][key] = value; fresh = true }
@@ -81,7 +83,17 @@ function field(label, tag, value, set, options) {
   if (options) for (const [v, t] of options) x.add(new Option(t, v));
   x.value = value || ""; x.onchange = () => set(x.value.trim()); box.append(x); return [box, x];
 }
-function who(value, set) { const [box, x] = field("Owner", "input", value, set); x.setAttribute("list", "teamNames"); x.maxLength = 60; return box }
+const who = (value, set) => field("Owner", "select", value, set, [["", names().length ? "Nobody yet" : "Add your team in Report"], ...names().map(n => [n, n])])[0];
+function drawTeam() {
+  const list = members(), choose = (box, first, all) => { const was = box.value; box.replaceChildren(new Option(first, ""), ...all.map(n => new Option(n))); box.value = all.includes(was) ? was : "" };
+  $("rpTeam").firstChild.textContent = list.length ? `Your team (${list.length}): add or remove people` : "Your team: add your staff and partners here first";
+  $("teamList").replaceChildren(...list.map(m => { const box = el("div", "person", ""), act = el("div", "acts", "");
+    act.append(button("Remove " + m.name, () => { change("members", m.key, {gone: true}); redraw() }));
+    box.append(el("div", "", m.name + ", " + m.role.toLowerCase()), act); return box }));
+  choose($("me"), "Choose your name", list.map(m => m.name)); $("me").value = list.some(m => m.name === me) ? me : "";
+  choose($("rpWho"), "Everyone", names());
+}
+function redraw() { drawEvents(); drawReport() }
 function button(text, act) { const b = el("button", "", text); b.type = "button"; b.onclick = act; return b }
 function dated(label, value, set) { const [box, x] = field(label, "input", "", set); x.type = "date"; x.value = value || ""; return box }
 
@@ -135,9 +147,7 @@ const late = () => people().filter(p => !p.done && p.next && day(p.next) <= toda
 const plansDue = () => Object.entries(team.plans).filter(([, p]) => p.follow && p.status !== "Skipped" && day(p.follow) <= today() && mine(p.owner));
 // The team's part of the report. Each item is a heading and a list of ready elements.
 function teamReport() {
-  const have = [...$("rpWho").options].map(o => o.value);
-  for (const n of names()) if (!have.includes(n)) $("rpWho").add(new Option(n));
-  $("teamNames").replaceChildren(...names().map(n => new Option(n)));
+  drawTeam();
   const parts = [], text = (name, ...rest) => { const b = el("div", "", ""); b.append(el("div", "name", name), ...rest.filter(Boolean).map(t => el("p", "soft", t))); return b };
   const again = () => drawReport(), due = late(), plans = plansDue();
   parts.push(["To do today", [...due.map(p => personLine(p, again)),
@@ -148,7 +158,7 @@ function teamReport() {
   parts.push(["Coming follow-ups", coming.slice(0, 15).map(p => personLine(p, again))]);
   parts.push(["Who is doing what", names().map(n => { const own = Object.values(team.plans).filter(p => p.owner === n), met = people().filter(p => p.owner === n);
     const slow = met.filter(p => !p.done && p.next && day(p.next) < today()).length;
-    return text(n, `${own.filter(p => p.status !== "Skipped").length} events, ${met.length} people met, ${met.filter(p => p.done).length} followed up` + (slow ? `, ${slow} late` : "") + ".") })]);
+    return text([n, members().find(m => m.name === n)?.role.toLowerCase()].filter(Boolean).join(", "), `${own.filter(p => p.status !== "Skipped").length} events, ${met.length} people met, ${met.filter(p => p.done).length} followed up` + (slow ? `, ${slow} late` : "") + ".") })]);
   if (pipeline) {
     parts.push(["Company pipeline from the Google Sheet", [text(Object.entries(pipeline.status).map(([s, n]) => `${s}: ${n}`).join(" · "))]]);
     parts.push(["Signals that bring replies", Object.entries(pipeline.signals).filter(([, s]) => s.tried >= 3).sort((a, b) => b[1].good / b[1].tried - a[1].good / a[1].tried)
@@ -166,8 +176,15 @@ function summary() {
     "Companies to contact first:", ...leads().slice(0, 5).map(r => `- ${r.company}: ${r.signals.join(", ").toLowerCase()}`)].join("\n");
 }
 const PEOPLE_COLS = ["name", "company", "role", "phone", "email", "event", "owner", "next", "done", "note"];
-$("me").value = me;
-$("me").onchange = () => { me = localStorage.me = $("me").value.trim(); drawReport() };
+$("me").onchange = () => { me = localStorage.me = $("me").value; drawReport() };
+$("teamForm").onsubmit = s => {
+  s.preventDefault();
+  const name = $("teamName").value.trim().replace(/\s+/g, " "); if (!name) return;
+  // The same name typed again corrects the role instead of adding a second person.
+  const old = members().find(m => m.name.toLowerCase() === name.toLowerCase());
+  change("members", name.toLowerCase(), {name: old?.name || name, role: $("teamRole").value, gone: false});
+  $("teamName").value = ""; redraw(); $("teamName").focus();
+};
 $("rpWho").oninput = () => drawReport();
 $("rpPeople").onclick = () => download("people-met.csv", PEOPLE_COLS, people().map(p => ({...p, done: p.done ? "Yes" : "No"})));
 $("rpCopy").onclick = async () => {

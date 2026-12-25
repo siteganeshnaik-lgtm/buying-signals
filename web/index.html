@@ -40,7 +40,7 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
 .note{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin:.75rem 0;padding:.4rem .4rem .4rem .9rem;border:1px solid var(--accent);border-radius:8px;min-height:44px}
 .foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline}#more{display:block;margin:1rem auto 0}
 @media(max-width:36rem){.cats{flex-wrap:nowrap;overflow-x:auto;margin-inline:-1rem;padding:2px 1rem .4rem}.cats button{flex:none}#signals li{grid-template-columns:minmax(0,1fr)}#signals li>select{grid-column:1;justify-self:start}#signals .bar select{flex:1 1 8rem;min-width:0}#signals .bar input{flex-basis:100%}.offer{flex-direction:column}}
-@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#444;--line:#bbb;--accent:#0c6b4a;color-scheme:light}.tabs,.bar,.acts,#rpOut form{display:none!important}main{max-width:none;padding:0}li{break-inside:avoid;padding:.5rem .75rem}h2{break-after:avoid}}
+@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#444;--line:#bbb;--accent:#0c6b4a;color-scheme:light}.tabs,.bar,.acts,#rpTeam,#rpOut form{display:none!important}main{max-width:none;padding:0}li{break-inside:avoid;padding:.5rem .75rem}h2{break-after:avoid}}
 </style>
 <main>
 <section id="login">
@@ -80,8 +80,11 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
   <div class="bar"><select id="rpDays" aria-label="Period"><option value="30">Next 30 days</option><option value="60" selected>Next 60 days</option><option value="90">Next 90 days</option><option value="365">Next 12 months</option></select>
   <select id="rpCity" aria-label="City"><option value="">All cities</option></select>
   <button id="rpPdf" class="main">Save as PDF</button><button id="rpEvents">Events for Excel</button><button id="rpLeads">Companies for Excel</button><button id="rpIcs">Add to calendar</button><button id="rpPeople">People met for Excel</button><button id="rpCopy">Copy short summary</button></div>
-  <div class="bar"><label class="field">Your name<input id="me" list="teamNames" maxlength="60" autocomplete="name"></label>
-  <label class="field">Show work for<select id="rpWho"><option value="">Everyone</option></select></label><datalist id="teamNames"></datalist></div>
+  <div class="bar"><label class="field">You are<select id="me"></select></label>
+  <label class="field">Show work for<select id="rpWho"><option value="">Everyone</option></select></label></div>
+  <details id="rpTeam"><summary></summary><div id="teamList"></div>
+  <form class="grid" id="teamForm"><label class="field">Name<input id="teamName" maxlength="60" required autocomplete="off"></label>
+  <label class="field">Role<select id="teamRole"><option>Staff</option><option>Partner</option></select></label><button class="main">Add to team</button></form></details>
   <p class="soft" id="rpSync" aria-live="polite"></p>
   <div id="rpOut"></div>
   </section>
