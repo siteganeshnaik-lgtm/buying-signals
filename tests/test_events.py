@@ -1,9 +1,9 @@
-"""Checks web/events.json, so a bad edit is caught before the site is published."""
+"""Checks events.json, so a bad edit is caught before the site is published."""
 import json
 from datetime import date
 from pathlib import Path
 
-data = json.loads((Path(__file__).parent.parent / "web/events.json").read_text(encoding="utf-8"))
+data = json.loads((Path(__file__).parent.parent / "events.json").read_text(encoding="utf-8"))
 date.fromisoformat(data["checked"])
 events = data["events"]
 assert events

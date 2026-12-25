@@ -21,8 +21,8 @@ Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's ow
 - Companies' own public job boards: those in `config.toml` plus those in `boards.json`.
 - On the 1st and 15th of each month, `discover.py` checks about 4,000 boards and rewrites `boards.json` with the companies hiring most in the region. It starts from the [StoreSignal ATS job boards directory](https://github.com/storesignalhq/ats-job-boards), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); only a filtered selection is kept here.
 
-## Events page
-`web/events.html` lists upcoming expos, trade fairs and HR meetups in South India from `web/events.json`. It is public and has no password. The list is refreshed about every 3 days by a scheduled Claude task that runs outside GitHub. Past events disappear by themselves, and events added in the last 14 days are marked New. Edit `web/events.json` to add or correct an event.
+## Events
+After you sign in, the Events button lists upcoming expos, trade fairs and HR meetups in South India. The list is in `events.json`, which a scheduled Claude task outside GitHub refreshes about every 3 days. Past events disappear by themselves, and events added in the last 14 days are marked New. In a public repository anyone can read `events.json`, so keep private notes out of it.
 
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.

@@ -300,6 +300,15 @@ def write_csv(rows, path):
         w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in (", ".join(v) if isinstance(v, list) else v for v in r.values())] for r in rows])
 
 
+def load_events(path="events.json"):
+    """The hand-checked events list, or None if it is missing or broken, so signals still publish."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as err:
+        print(f"::warning::Events not included: {type(err).__name__}")
+        return None
+
+
 def encrypt(data, password):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.hashes import SHA256
@@ -333,7 +342,7 @@ def main():
     site = Path("site")
     site.mkdir(exist_ok=True)
     shutil.copy("web/index.html", site)
-    payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows}
+    payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows, "events": load_events()}
     (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
     if sheet := os.environ.get("SHEET_WEBHOOK", "").strip():
         problem = send_to_sheet(rows, sheet)

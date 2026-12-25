@@ -22,28 +22,44 @@ li{overflow-wrap:anywhere;display:grid;grid-template-columns:3rem minmax(0,1fr) 
 li:first-child{border:0}.score{font-size:1.3rem;font-weight:650;font-variant-numeric:tabular-nums}.hot{color:var(--hot)}
 .name{font-weight:650}a{color:inherit;overflow-wrap:anywhere}
 @media(max-width:36rem){li{grid-template-columns:2.5rem minmax(0,1fr)}li select{grid-column:2;justify-self:start}}
+.tabs{display:flex;gap:.5rem;margin-bottom:1.25rem}.tabs [aria-pressed=true]{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+h2{font-size:1.1rem;margin:1.5rem 0 .5rem}.when{font-weight:650}.tag{color:var(--accent);font-weight:600}#events li{grid-template-columns:6.5rem minmax(0,1fr) auto}
+@media(max-width:36rem){#events li{grid-template-columns:minmax(0,1fr)}#events li select{grid-column:1}}
 </style>
 <main>
 <section id="login">
   <h1>Buying signals</h1>
   <form><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
   <button class="main">Open</button><p id="err" role="alert"></p></form>
-  <p><a href="events.html">See South India events</a> (no password needed)</p>
 </section>
 <section id="app" hidden>
+  <div class="tabs"><button id="tabSignals" aria-pressed="true">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button></div>
+  <section id="signals">
   <h1>Buying signals</h1><p class="soft" id="meta"></p>
-  <p><a href="events.html">See South India events</a></p>
   <div class="bar"><input id="q" type="search" placeholder="Search company or headline" aria-label="Search">
   <select id="sig" aria-label="Signal type"><option value="">All signals</option></select>
   <select id="st" aria-label="Status"><option value="open">To review</option><option>Contacted</option><option>Skipped</option><option value="">Everything</option></select>
   <button id="re">Refresh</button><button id="csv">Download CSV</button></div>
   <ul id="list"></ul><p id="none" hidden>No signals match these filters.</p>
+  </section>
+  <section id="events" hidden>
+  <h1>South India events</h1><p class="soft" id="evMeta" aria-live="polite"></p>
+  <div class="bar"><input id="evQ" type="search" placeholder="Search events" aria-label="Search events">
+  <select id="evCity" aria-label="City"><option value="">All cities</option></select>
+  <select id="evKind" aria-label="Type"><option value="">All types</option></select>
+  <select id="evFit" aria-label="Priority"><option value="">All priorities</option><option value="High">High priority</option></select>
+  <select id="evSt" aria-label="Status"><option value="open">Not skipped</option><option>Going</option><option>Contacted</option><option>Skipped</option></select>
+  <button id="evCsv">Download CSV</button></div>
+  <div id="evList"></div><p id="evNone" hidden>No events match these filters.</p>
+  <p class="soft" id="evSources"></p>
+  </section>
 </section>
 </main>
 <script>
 const $ = id => document.getElementById(id), bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-let data, pass, marks = {};
+let data, pass, marks = {}, evMarks = {};
 try { marks = JSON.parse(localStorage.marks || "{}") } catch {}
+try { evMarks = JSON.parse(localStorage.eventMarks || "{}") } catch {}
 const id = r => (r.company || r.title).toLowerCase();
 for (const k of Object.keys(marks)) if (k.includes("|")) { marks[k.split("|").pop()] ||= marks[k]; delete marks[k] }
 
@@ -90,15 +106,71 @@ function draw() {
   $("meta").textContent = `${rows.length} of ${data.rows.length} companies. Updated ${new Date(data.updated).toLocaleString()}.`
     + (data.failed ? ` ${data.failed} sources failed in this update.` : "");
 }
+function link(text, url) { const a = el("a", "", text); if (url.startsWith("https://")) a.href = url; a.target = "_blank"; a.rel = "noreferrer"; return a }
+const search = words => "https://www.google.com/search?q=" + encodeURIComponent(words);
+const day = s => new Date(s + "T00:00:00");
+const today = () => new Date(new Date().toDateString());
+const past = e => e.end ? day(e.end) < today() : !!e.start && new Date(+e.start.slice(0, 4), +e.start.slice(5, 7), 1) <= today();
+const short = d => d.toLocaleDateString("en-IN", {day: "numeric", month: "short"});
+function when(e) {
+  if (!e.start) return "Date to confirm";
+  if (!e.end) return "Date to confirm";
+  return e.start === e.end ? short(day(e.start)) : short(day(e.start)) + " to " + short(day(e.end));
+}
+const month = e => e.start ? new Date(+e.start.slice(0, 4), +e.start.slice(5, 7) - 1, 1).toLocaleDateString("en-IN", {month: "long", year: "numeric"}) : "Date not known yet";
+const events = () => data.events?.events || [];
+function shownEvents() {
+  const q = $("evQ").value.toLowerCase(), st = $("evSt").value;
+  return events().filter(e => !past(e)
+    && (!$("evCity").value || e.city === $("evCity").value) && (!$("evKind").value || e.kind === $("evKind").value)
+    && (!$("evFit").value || e.fit === $("evFit").value)
+    && [e.name, e.who, e.organiser, e.venue, e.city].join(" ").toLowerCase().includes(q)
+    && (st === "open" ? evMarks[e.name] !== "Skipped" : evMarks[e.name] === st));
+}
+function row(e) {
+  const li = el("li", "", ""), left = el("div", "", ""), mid = el("div", "", ""), s = el("select", "", "");
+  left.append(el("div", "when", when(e)));
+  if (e.added && today() - day(e.added) < 14 * 864e5) left.append(el("div", "soft tag", "New"));
+  if (e.fit === "High") left.append(el("div", "soft tag", "High priority"));
+  mid.append(el("div", "name", e.name), el("p", "", [e.city, e.venue].filter(Boolean).join(", ")), el("p", "soft", "Who will be there: " + e.who + "."));
+  if (e.organiser || e.contact) mid.append(el("p", "soft", (e.organiser ? "Organiser: " : "Contact: ") + [e.organiser, e.contact].filter(Boolean).join(" · ")));
+  if (e.note) mid.append(el("p", "soft", e.note + "."));
+  const foot = el("p", "soft", e.official ? "Date checked with the organiser or host · " : "Date from a listing, confirm before you book · ");
+  foot.append(link("Event page", e.url), " · ", link("Find exhibitors", search(e.name + " " + e.city + " exhibitor list")), " · ",
+    link("Find organiser contact", search(e.name + " " + e.city + " organiser contact email phone")));
+  mid.append(foot);
+  s.ariaLabel = "Status for " + e.name;
+  for (const [v, t] of [["", "To decide"], ["Going", "Going"], ["Contacted", "Contacted"], ["Skipped", "Skipped"]]) s.add(new Option(t, v));
+  s.value = evMarks[e.name] || "";
+  s.onchange = () => { evMarks[e.name] = s.value; localStorage.eventMarks = JSON.stringify(evMarks); drawEvents() };
+  li.append(left, mid, s); return li;
+}
+function drawEvents() {
+  if (!data.events) { $("evMeta").textContent = "The events could not be loaded in this update."; return }
+  for (const [i, key] of [["evCity", "city"], ["evKind", "kind"]]) {
+    const have = [...$(i).options].map(o => o.value);
+    for (const v of [...new Set(events().map(e => e[key]))].sort()) if (!have.includes(v)) $(i).add(new Option(v));
+  }
+  const rows = shownEvents(), groups = new Map();
+  for (const e of rows) { const m = month(e); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(e) }
+  $("evList").replaceChildren(...[...groups].flatMap(([m, list]) => { const ul = el("ul", "", ""); ul.append(...list.map(row)); return [el("h2", "", m), ul] }));
+  $("evNone").hidden = !!rows.length;
+  $("evSources").textContent = data.events.sources ? "Sources checked: " + data.events.sources.join(", ") + "." : "";
+  $("evMeta").textContent = `${rows.length} upcoming events. Dates last checked ${day(data.events.checked).toLocaleDateString("en-IN", {day: "numeric", month: "long", year: "numeric"})}. New events are added every 3 days. Your status marks stay in this browser.`;
+}
+function show(tab) {
+  for (const [t, b] of [["signals", "tabSignals"], ["events", "tabEvents"]]) { $(t).hidden = t !== tab; $(b).ariaPressed = String(t === tab) }
+}
 async function refresh() {
   $("re").disabled = true; $("re").textContent = "Refreshing…";
-  try { await open_(pass); draw() } catch { $("meta").textContent = "Could not refresh. Check your connection and try again." }
+  try { await open_(pass); draw(); drawEvents() } catch { $("meta").textContent = "Could not refresh. Check your connection and try again." }
   $("re").disabled = false; $("re").textContent = "Refresh";
 }
 function start() {
   setInterval(refresh, 30 * 60 * 1000);
   for (const s of [...new Set(data.rows.flatMap(r => r.signals))].sort()) $("sig").add(new Option(s));
-  $("login").hidden = true; $("app").hidden = false; draw();
+  $("login").hidden = true; $("app").hidden = false; draw(); drawEvents();
+  if (location.hash === "#events") show("events");
 }
 $("login").querySelector("form").onsubmit = async e => {
   e.preventDefault(); $("err").textContent = "Opening…";
@@ -106,12 +178,19 @@ $("login").querySelector("form").onsubmit = async e => {
 };
 $("re").onclick = refresh;
 for (const i of ["q", "sig", "st"]) $(i).oninput = draw;
-$("csv").onclick = () => {
-  const cols = ["priority", "score", "company", "signals", "why", "title", "source", "date", "url", "find_contact"];
-  const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const text = "\ufeff" + [cols, ...shown().map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(",")).join("\r\n");
+for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt"]) $(i).oninput = drawEvents;
+$("tabSignals").onclick = () => show("signals");
+$("tabEvents").onclick = () => show("events");
+function download(name, cols, rows) {
+  const cell = v => '"' + String(v ?? "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const text = "\ufeff" + [cols, ...rows.map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(",")).join("\r\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type: "text/csv"}));
-  a.download = "buying-signals.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$("csv").onclick = () => download("buying-signals.csv",
+  ["priority", "score", "company", "signals", "why", "title", "source", "date", "url", "find_contact"], shown());
+$("evCsv").onclick = () => download("south-india-events.csv",
+  ["name", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url", "status"],
+  shownEvents().map(e => ({...e, status: evMarks[e.name] || "To decide"})));
 </script>
 </html>
