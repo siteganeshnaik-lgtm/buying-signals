@@ -3,6 +3,8 @@
   "name": "buying-signals",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
+  // Lets the server reach other apps in the same Cloudflare account, such as GiftFlow, through their normal address.
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "assets": { "directory": "./web", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],

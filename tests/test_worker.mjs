@@ -120,3 +120,17 @@ test("team notes: the newer copy wins and everyone gets it", async () => {
   const r = await call("/team", {members: [{key: "a", name: "A", role: "Old", at: 5}, {key: 5, at: 1}, null]}, {cookie: await signIn()});
   assert.deepEqual(r.body.team.members, [{name: "A", role: "Staff", at: 10, key: "a"}]);
 });
+
+test("a company goes to GiftFlow once, with a phone number, and problems are shown", async () => {
+  await ingest([lead("Acme")]); const cookie = await signIn(), a = await admin(cookie), id = (await call("/data", null, {cookie})).body.rows[0].id;
+  const send = b => call("/handover", {kind: "lead", id, name: "Ravi", phone: "098765 43210", company: "Acme", ...b}, {cookie});
+  assert.equal((await send()).status, 409); assert.equal((await call("/data", null, {cookie})).body.giftflow, null);
+  assert.equal((await a("/giftflow", {url: "http://x.example/a"})).status, 400);
+  const {body} = await a("/giftflow", {url: "https://crm.example/in/leads/SECRET/website"}); assert.equal(body.giftflow, "crm.example"); assert.equal(JSON.stringify(body).includes("SECRET"), false);
+  assert.equal((await send({phone: "123"})).status, 400); assert.equal((await send({id: "nope"})).status, 404);
+  answer = () => Response.json({error: "Phone is missing"}, {status: 400}); assert.match((await send()).body.error, /Phone is missing/);
+  answer = () => new Response("<html>", {status: 200}); assert.equal((await send()).status, 502);
+  answer = () => Response.json({ok: true}); calls = []; assert.equal((await send()).status, 200);
+  assert.equal(calls[0].url, "https://crm.example/in/leads/SECRET/buying-signals"); assert.equal(calls[0].body.phone, "919876543210"); assert.equal(calls[0].body.name, "Ravi");
+  assert.equal((await send()).status, 409); assert.ok((await call("/data", null, {cookie})).body.giftflow["lead|" + id]);
+});

@@ -102,6 +102,26 @@ function shown() {
   const rows = matching().filter(r => inCat(r, cat));
   return $("sort").value === "new" ? rows.sort((a, b) => (b.date || "").localeCompare(a.date || "")) : rows;
 }
+// Sending a company or a person met to GiftFlow, the CRM. A person checks the details first, because GiftFlow needs a phone number.
+function giftflow(kind, key, start) {
+  const box = el("div", "", ""), sent = data.giftflow?.[kind + "|" + key];
+  if (!data.giftflow) return box;
+  if (sent) { box.append(el("p", "soft tag", `Sent to GiftFlow on ${short(new Date(sent))}.`)); return box }
+  const b = button("Send to GiftFlow", () => {
+    const form = el("form", "grid", ""), at = {}, said = el("p", "wide", "");
+    for (const [k, label, type] of [["name", "Contact name", "text"], ["phone", "Phone", "tel"], ["company", "Company", "text"], ["city", "City", "text"], ["email", "Email", "email"], ["note", "Note", "text"]]) {
+      const [f, x] = field(label, "input", start[k], () => {}); x.type = type; x.required = k === "name" || k === "phone"; x.maxLength = k === "note" ? 1000 : 200; at[k] = x; if (k === "note") f.classList.add("wide"); form.append(f);
+    }
+    const go = el("button", "main", "Send as a new lead"); said.setAttribute("role", "status"); form.append(go, said);
+    form.onsubmit = async e => {
+      e.preventDefault(); go.disabled = true; said.textContent = "Sending…";
+      try { const a = await api("/handover", {kind, id: key, ...Object.fromEntries(Object.entries(at).map(([k, x]) => [k, x.value]))}); data.giftflow[kind + "|" + key] = a.at; box.replaceChildren(el("p", "soft tag", "Sent to GiftFlow.")) }
+      catch (x) { said.textContent = x.status ? x.message : "The server could not be reached. Try again."; go.disabled = false }
+    };
+    b.replaceWith(form); (start.name ? at.phone : at.name).focus();
+  });
+  box.append(b); return box;
+}
 let fresh = new Set();
 function lead(r) {
   const li = el("li", "", ""), mid = el("div", "", ""), s = el("select", "", ""), head = el("div", "name", r.company || "Company not clear"), sheet = r.sheet || {};
@@ -127,6 +147,7 @@ function lead(r) {
   if (sheet.notes) more.append(el("p", "", "Your note: " + sheet.notes));
   if (r.title) { const p = el("p", "", ""); p.append(link(r.title, r.url)); more.append(p) }
   more.append(el("p", "", [`Priority ${r.priority}, score ${r.score}`, (r.places || []).slice(0, 4).join(", "), r.date && short(new Date(r.date)), r.source].filter(Boolean).join(" · ")));
+  if (r.company) more.append(giftflow("lead", r.id, {company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")}));
   mid.append(more);
   s.ariaLabel = "Status for " + (r.company || r.title);
   for (const v of ["", ...STEPS]) s.add(new Option(v || "To review", v));
@@ -355,7 +376,7 @@ function drawReport() {
 }
 async function refresh(byHand) {
   // A background update must not wipe a note that someone is writing.
-  if (!byHand && (typing() || $("settings").contains(document.activeElement))) return;
+  if (!byHand && ($("list").querySelector("form") || typing() || $("settings").contains(document.activeElement))) return;
   $("re").disabled = true; $("re").textContent = "Refreshing…";
   try { await load(); if (byHand || !typing()) { draw(); drawEvents(); drawReport() } resend(); sync() }
   catch (e) { $("meta").textContent = "Could not refresh. " + (e.status ? e.message : "Check your connection and try again.") }

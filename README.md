@@ -24,6 +24,8 @@ Settings creates keys and connections, and shows examples.
 - **Write back:** `PATCH /api/v1/leads/{id}` with `{"status": "Won"}`, if the key allows it.
 - **Push:** webhooks send new companies, status changes and people met as they happen. `X-Signature` is `sha256=` and the HMAC-SHA256 of the body with the connection's secret. A failed delivery is tried five more times over about 15 hours.
 
+**GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Send to GiftFlow" button, which asks for a name and phone number because GiftFlow needs them. Nothing is sent by itself.
+
 ## Change what it tracks
 Edit `config.toml`: the searches, the places, the words that describe a good match, and the company job boards.
 

@@ -50,6 +50,12 @@ function drawPanel() {
   part(`Signed-in devices (${s.sessions.length})`, listOf(s.sessions.map(d => [device(d.agent) + (d.here ? " (this one)" : ""), [`Last used ${ago(d.seen)}. Signed in ${ago(d.made)}.`], d.here ? [] : [button("Sign out", () => act("/signout", {id: d.id}, "That device is signed out."))]]), ""));
   if (s.sessions.length > 1) { const p = el("div", "acts", ""); p.append(button("Sign out all other devices", sure("Sign out every device except this one?", () => act("/signout", {}, "All other devices are signed out.")))); out.push(p) }
 
+  // GiftFlow
+  const gfForm = el("form", "bar", ""), [gfBox, gf] = field("Lead address from GiftFlow", "input", "", () => {}); gf.type = "url"; gf.required = true; gf.autocomplete = "off"; gfForm.append(gfBox, el("button", "main", "Connect"));
+  gfForm.onsubmit = e => { e.preventDefault(); act("/giftflow", {url: gf.value}, "GiftFlow is connected. Open a company under Buying signals to send it.").then(async ok => { if (ok) { await load().catch(() => {}); draw(); drawReport(); drawEvents() } }) };
+  const gfOff = el("div", "acts", ""); gfOff.append(button("Disconnect", sure("Disconnect GiftFlow? Leads already sent stay there.", () => act("/giftflow", {}, "GiftFlow is disconnected.").then(() => { data.giftflow = null; draw(); drawReport(); drawEvents() }))));
+  part("GiftFlow", el("p", "soft", s.giftflow ? `Connected to ${s.giftflow}. Companies and people met now have a “Send to GiftFlow” button.` : "In GiftFlow, open Settings, then Connections. Copy the address under “Website, JustDial and Sulekha” and paste it here."), s.giftflow ? gfOff : gfForm);
+
   // Keys
   const keyForm = el("form", "bar", ""), [nameBox, name] = field("Name, such as Zoho CRM", "input", "", () => {}); name.required = true; name.maxLength = 60;
   const [t1, priv] = tick("May read phone, email, messages and notes"), [t2, write] = tick("May change a company's status"), ticks = el("div", "ticks", ""); ticks.append(t1, t2);

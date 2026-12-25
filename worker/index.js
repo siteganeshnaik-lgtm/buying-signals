@@ -44,6 +44,7 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS hooks(id TEXT PRIMARY KEY, name TEXT, url TEXT, auth TEXT, secret TEXT, events TEXT, private INTEGER, paused INTEGER, made INTEGER, last INTEGER, result TEXT);
       CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, hook TEXT, body TEXT, tries INTEGER, due INTEGER);
       CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, what TEXT);
+      CREATE TABLE IF NOT EXISTS handed(kind TEXT, id TEXT, at INTEGER, PRIMARY KEY(kind, id));
       CREATE TABLE IF NOT EXISTS tries(who TEXT, at INTEGER);`);
   }
 
@@ -66,6 +67,7 @@ export class Store extends DurableObject {
         "GET /me": () => json(this.me(me)), "POST /touch": () => json({ok: true}), "POST /logout": () => this.logout(me),
         "GET /data": () => json(this.data()), "POST /status": async () => json(await this.mark(await this.body(request))),
         "POST /team": async () => json(this.team(await this.body(request))),
+        "POST /handover": async () => json(await this.handover(await this.body(request))),
         "POST /admin/setup": async () => this.adminSetup(me, await this.body(request)),
         "POST /admin/unlock": async () => this.adminUnlock(me, request),
       }[way];
@@ -152,7 +154,8 @@ export class Store extends DurableObject {
     const rows = this.all("SELECT * FROM leads WHERE live = 1 OR status IN ('Contacted', 'Replied', 'Meeting', 'Quoted')").map(l => this.row(l))
       .sort((a, b) => b.score - a.score || (b.date || "").localeCompare(a.date || ""));
     const sheet = this.get("sheet");
-    return {updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false)};
+    return {updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false),
+      giftflow: this.get("giftflow") ? Object.fromEntries(this.all("SELECT kind, id, at FROM handed").map(h => [h.kind + "|" + h.id, h.at])) : null};
   }
 
   async mark({id, status}) {
@@ -180,6 +183,27 @@ export class Store extends DurableObject {
       this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", answer.follow || l.follow, id, l.status);
       return true;
     } catch { return false }
+  }
+
+  /** Send one company or person to GiftFlow as a new lead. Only when someone presses the button, and once for each. */
+  async handover({kind, id, again, ...b}) {
+    const url = this.get("giftflow"); if (!url) throw new Refused(409, "GiftFlow is not connected yet. The admin can connect it in Settings.");
+    const known = kind === "lead" ? this.all("SELECT id FROM leads WHERE id = ?", text(id)) : kind === "person" ? this.all("SELECT key FROM team WHERE kind = 'people' AND key = ?", text(id, 300)) : [];
+    if (!known.length) throw new Refused(404, "That entry has not reached the server yet. Try again in a moment.");
+    const [before] = this.all("SELECT at FROM handed WHERE kind = ? AND id = ?", kind, text(id, 300));
+    if (before && !again) throw new Refused(409, "This was already sent to GiftFlow.");
+    const digits = text(b.phone).replace(/\D/g, "").replace(/^0+/, ""), phone = digits.length === 10 ? "91" + digits : digits, name = text(b.name) || text(b.company);
+    if (phone.length < 11 || phone.length > 15) throw new Refused(400, "GiftFlow needs a full phone number.");
+    if (!name) throw new Refused(400, "GiftFlow needs a name.");
+    const note = text(b.note, 1000);
+    // Nothing here says that the person agreed to WhatsApp messages, because they have not.
+    const body = {name, phone, company: text(b.company), city: text(b.city), email: text(b.email), notes: note, message: note, source: "Buying signals"};
+    let r; try { r = await fetch(url, {method: "POST", signal: AbortSignal.timeout(20e3), headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}) }
+    catch { throw new Refused(502, "GiftFlow could not be reached. Try again in a minute.") }
+    const said = await r.text(); let answer = {}; try { answer = JSON.parse(said) || {} } catch {}
+    if (!r.ok || answer.error || answer.ok === false || /^\s*</.test(said)) throw new Refused(502, "GiftFlow did not accept it" + (typeof answer.error === "string" ? ": " + text(answer.error) : ` (answer ${r.status}). Check the address in Settings.`));
+    this.sql.exec("INSERT OR REPLACE INTO handed VALUES(?, ?, ?)", kind, text(id, 300), Date.now());
+    return {ok: true, at: Date.now()};
   }
 
   team(sent) {
@@ -261,6 +285,13 @@ export class Store extends DurableObject {
         if (!LOGOUT.includes(b.logout)) throw new Refused(400, "Choose one of the listed times.");
         this.set("settings", {...this.settings(), logout: b.logout});
         this.note("Auto logout changed to " + (b.logout ? b.logout + " minutes" : "never")); break;
+      case "POST /admin/giftflow": {
+        if (!b.url) { this.sql.exec("DELETE FROM kv WHERE k = 'giftflow'"); this.note("GiftFlow disconnected"); break }
+        let u; try { u = new URL(text(b.url, 1000)) } catch {}
+        if (!u || u.protocol !== "https:" || u.origin === new URL(request.url).origin || u.pathname.length < 2) throw new Refused(400, "Paste the whole address from GiftFlow: Settings, Connections, under \"Website, JustDial and Sulekha\".");
+        u.pathname = u.pathname.replace(/\/website\/?$/, "/buying-signals");   // GiftFlow reads the last word as the lead's source
+        this.set("giftflow", u.href); this.note("GiftFlow connected"); break;
+      }
       case "POST /admin/password": await this.saveAdmin(b.proof); this.sql.exec("UPDATE sessions SET admin_until = 0 WHERE hash != ?", me.hash); this.note("Admin password changed"); break;
       case "POST /admin/lock": this.sql.exec("UPDATE sessions SET admin_until = 0 WHERE hash = ?", me.hash); return json({ok: true});
       case "POST /admin/signout": {
@@ -305,7 +336,7 @@ export class Store extends DurableObject {
   }
   adminState(me) {
     return {
-      settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"),
+      settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"), giftflow: this.get("giftflow") && new URL(this.get("giftflow")).hostname,
       sessions: this.all("SELECT * FROM sessions ORDER BY seen DESC").map(s => ({id: s.hash.slice(0, 12), made: s.made, seen: s.seen, agent: s.agent, here: s.hash === me.hash})),
       keys: this.all("SELECT id, name, hint, private, write, made, used FROM keys ORDER BY made"),
       hooks: this.all("SELECT * FROM hooks ORDER BY made").map(({secret, auth, ...h}) => ({...h, events: JSON.parse(h.events), auth: !!auth,

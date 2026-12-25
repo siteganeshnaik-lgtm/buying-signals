@@ -50,7 +50,7 @@ async function sync() {
   syncing = false; showSync();
   if (unsent.size && syncState.startsWith("Shared")) { clearTimeout(timer); timer = setTimeout(sync, 1500) }
 }
-const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut");
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut, #list form");
 function showSync() { $("rpSync").textContent = syncState || "Getting the team's notes…" }
 
 // What the team's own choices and results say about a type of event or a city.
@@ -120,7 +120,7 @@ function personLine(p, again) {
   if (!p.done) act.append(button("Done", () => { change("people", p.key, {done: true}); again() }));
   act.append(button("Remind in a week", () => { change("people", p.key, {done: false, next: iso(add(today(), 7))}); again() }));
   act.append(button("Remove", () => { change("people", p.key, {gone: true}); again() }));
-  box.append(act); return box;
+  box.append(act, giftflow("person", p.key, {name: p.name, phone: p.phone, email: p.email, company: p.company, note: [p.role, p.event && "Met at " + p.event, p.note].filter(Boolean).join(". "), city: events().find(e => e.name === p.event)?.city})); return box;
 }
 function personForm(event, again) {
   const form = el("form", "grid", ""), d = drafts[event] ||= {}, inputs = {};
