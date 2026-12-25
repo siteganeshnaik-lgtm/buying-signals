@@ -20,6 +20,7 @@ Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's ow
 
 ## Where the companies come from
 - Google News searches, chosen in `config.toml`.
+- LinkedIn, Naukri, foundit, Shine and Apna, only through the headlines Google News lists for their public pages (`jobsites.py`). The sites themselves are never opened. Google decides what it lists, so this is a sample, not every job. Recruiting agencies are left out by name.
 - Companies' own public job boards: those in `config.toml` plus those in `boards.json`.
 - On the 1st and 15th of each month, `discover.py` checks about 4,000 boards and rewrites `boards.json` with the companies hiring most in the region. It starts from the [StoreSignal ATS job boards directory](https://github.com/storesignalhq/ats-job-boards), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); only a filtered selection is kept here.
 

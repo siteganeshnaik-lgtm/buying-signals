@@ -249,6 +249,9 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
                 ok += error is None
                 rows += [row] if row else []
                 errors += [error] if error else []
+        import jobsites
+        more, worked, failed = jobsites.find(cfg, now, fetch, pause)
+        rows, ok, errors = rows + more, ok + worked, errors + failed
     return by_company(merge(rows), cfg), ok, errors
 
 
