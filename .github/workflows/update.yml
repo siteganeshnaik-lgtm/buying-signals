@@ -24,7 +24,7 @@ jobs:
         continue-on-error: true   # a bad events edit must not stop the signals
       - run: python signals.py
         env: { SITE_PASSWORD: "${{ secrets.SITE_PASSWORD }}", SHEET_WEBHOOK: "${{ secrets.SHEET_WEBHOOK }}" }
-      - run: cp web/events.html site/
+      - run: cp web/events.html web/move.js site/
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - name: Publish to Cloudflare
