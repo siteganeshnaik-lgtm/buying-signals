@@ -105,6 +105,8 @@ def company(title):
 
 def same_company(a, b):
     """'Norton' = 'Norton Motorcycles' = 'TVS Motor Norton Motorcycles'."""
+    if re.sub(r"[\W_]", "", a.lower()) == re.sub(r"[\W_]", "", b.lower()) != "":
+        return True  # also covers short names such as DSP; the sheet cannot take one name twice
     a, b = (re.sub(r"\b(limited|ltd|pvt|private|inc|group|india)\b|[^\w\s]", "", x.lower()).split() for x in (a, b))
     a, b = sorted((a, b), key=len)
     return bool(a) and len("".join(a)) >= 4 and (b[:len(a)] == a or b[-len(a):] == a)

@@ -29,6 +29,11 @@ class T(unittest.TestCase):
         ]:
             self.assertEqual(j.parse(site, headline), want, headline)
 
+    def test_same_name_is_one_company(self):
+        import signals
+        self.assertTrue(signals.same_company("DSP", "Dsp") and signals.same_company("FACE Prep", "FacePrep"))
+        self.assertFalse(signals.same_company("DSP", "DSM") or signals.same_company("", ""))
+
     def test_find(self):
         def fetch(url):
             if "site%3Ashine" in url:
