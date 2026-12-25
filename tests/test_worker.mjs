@@ -152,3 +152,31 @@ test("news about a company adds up over time, and reach is counted by type and p
   assert.deepEqual(acme.history.map(h => h.signal).sort(), ["Funding", "New office"]); await call("/status", {id: acme.id, status: "Won"}, {cookie}); d = (await call("/data", null, {cookie})).body;
   assert.deepEqual(d.market, [{sector: "Technology", place: "Chennai", found: 2, contacted: 1, talking: 0, won: 1}]);
 });
+
+test("a company keeps its status and contact when the news writes its name differently", async () => {
+  const cookie = await signIn(), rows = async () => (await call("/data", null, {cookie})).body.rows;
+  await ingest([lead("Norton", {sheet: {status: "New", phone: "9811111111"}})]); const [a] = await rows();
+  await call("/status", {id: a.id, status: "Quoted"}, {cookie});
+  clock += 36e5; await ingest([lead("Norton Motorcycles", {sheet: {status: "New", phone: ""}})]);
+  let list = await rows(); assert.equal(list.length, 1); assert.deepEqual([list[0].id, list[0].company, list[0].status, list[0].sheet.phone], [a.id, "Norton Motorcycles", "Quoted", "9811111111"]);
+  assert.deepEqual(calls.at(-1).body, {status: {company: "Norton Motorcycles", status: "Quoted"}});
+  clock += 36e5; await ingest([lead("Norton Motorcycles", {sheet: {status: "Won", phone: ""}})]);
+  list = await rows(); assert.deepEqual([list.length, list[0].status, list[0].sheet.phone], [1, "Won", "9811111111"]);
+  clock += 36e5; await ingest([lead("Acme")]); assert.deepEqual((await rows()).map(r => r.company).sort(), ["Acme", "Norton Motorcycles"]);   // a customer stays in the list
+});
+
+test("a follow-up date chosen in the app stands until the sheet's date changes", async () => {
+  const cookie = await signIn(), one = async () => (await call("/data", null, {cookie})).body.rows[0], run = follow => { clock += 36e5; return ingest([lead("Acme", {sheet: {status: "Contacted", follow}})]) };
+  await run("2026-12-20"); const {id} = await one();
+  assert.equal((await call("/follow", {id, follow: "2027-01-05"}, {cookie})).status, 200); assert.equal((await call("/follow", {id, follow: "soon"}, {cookie})).status, 400);
+  await run("2026-12-20"); await run("2026-12-20"); assert.equal((await one()).follow, "2027-01-05");
+  answer = () => Response.json({ok: true, follow: "2026-12-20"}); await call("/status", {id, status: "Replied"}, {cookie}); assert.equal((await one()).follow, "2027-01-05");
+  await run("2027-02-01"); assert.equal((await one()).follow, "2027-02-01");
+  await call("/follow", {id, follow: ""}, {cookie}); await run("2027-02-01"); assert.equal((await one()).follow, "");
+});
+
+test("phone numbers with a plus sign stay as they are in a spreadsheet, and formulas do not run", async () => {
+  const cookie = await signIn(), a = await admin(cookie), {key} = (await a("/keys/add", {name: "CRM", private: true})).body;
+  await ingest([lead("Acme", {title: "=1+1", sheet: {status: "New", phone: "+91 98111 11111"}})]);
+  const csv = (await call("/v1/leads?format=csv", null, {headers: {"X-API-Key": key}})).body; assert.match(csv, /"\+91 98111 11111"/); assert.match(csv, /"'=1\+1"/);
+});

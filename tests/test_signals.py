@@ -106,6 +106,20 @@ class T(unittest.TestCase):
         self.assertEqual([r.get("sheet") for r in rows], [None, {"status": "Contacted"}, None])
         self.assertEqual((rows[2]["company"], rows[2]["signals"], rows[2]["places"]), ("Bolt", ["Merger"], []))
 
+    def test_kept_under_another_name(self):
+        sheet = {"status": "Quoted", "phone": "98", "line": ""}
+        rows = s.add_sheet([{"company": "Norton Motorcycles"}], {"rows": [{"status": "New", "line": "Hi", "phone": ""}], "kept": [{"company": "Norton", "signals": [], "sheet": sheet}]})
+        self.assertEqual([(r["company"], r["sheet"]) for r in rows], [("Norton Motorcycles", {"status": "Quoted", "phone": "98", "line": "Hi"})])
+
+    def test_names_and_types(self):
+        for title, name in {"Union Bank of India opens new branch in Chennai": "Union Bank of India", "3M opens new office in Bengaluru": "3M", "1mg launches new store": "1mg", "Union minister inaugurates plant": "",
+                            "4,500 employees celebrates day": "", "₹500 crore plant opens in Hosur": "", "James Murdoch and Uday Shankar’s investment platform to acquire A2B": ""}.items():
+            self.assertEqual(s.company(title), name, title)
+        kind = lambda name, title, *signals: s.sector({"company": name, "title": title, "signals": list(signals)}, CFG)
+        self.assertEqual(kind("CapitaLand", "CapitaLand opens Hope School", "New school"), "Real estate")
+        self.assertEqual(kind("Zed", "Zed appoints head of Learning", "New HR leader"), "Other companies")
+        self.assertEqual(kind("Zed", "Zed opens GCC office", "New office"), "Other companies")
+
     def test_places(self):
         self.assertEqual(s.places("Bangalore and Bengaluru, then Vizag", CFG["market"]), ["Bengaluru", "Visakhapatnam"])
 

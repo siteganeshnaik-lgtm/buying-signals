@@ -100,11 +100,11 @@ def company(title):
     runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
     name = runs[-1].strip(" ,:'\"") if runs else ""
     name = name.replace("\x01", " ")
-    # Not buyers: people who cut ribbons, sums of money, and words too general to be a name.
-    if re.match(r"(?i)(cm|pm|mp|dy|deputy|chief|mayor|governor|collector|president|actor|minister|union)\b|([\d₹]|rs\.?\s|inr\s|usd\s)|(new |private |the |city |us |uk |india )?"
+    # Not buyers: people who cut ribbons, sums of money, and words too general to be a name. '3M', '1mg' and 'Union Bank' are names.
+    if re.match(r"(?i)(cm|pm|mp|dy|deputy|chief|mayor|governor|collector|president|actor|minister|union(?! bank))\b|([₹$]|\d[\d,.]*(?:\W|$)|rs\.?\s|inr\s|usd\s)|(new |private |the |city |us |uk |india )?"
                 r"(hospital|hospitals|school|schools|college|university|hotel|hotels|developer|developers|builder|company|firm|bank|startup|group|realty)$", name):
         return ""
-    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|india[’']s|indian|govt|guv)$|this\s|.*-based$", name):
+    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|india[’']s|indian|govt|guv)$|this\s|.*-based$|.*[’']s$", name):
         return ""
     return name
 
@@ -139,9 +139,12 @@ def size(title):
 def sector(row, cfg):
     """The kind of organisation, or "Other companies"."""
     kinds = cfg.get("sector", [])
-    named = lambda text: next((k["name"] for k in kinds if any(has(w, text) for w in k["words"])), None)
+    named = lambda text, words="words": next((k["name"] for k in kinds if any(has(w, text) for w in k.get(words, k["words"]))), None)
+    known = next((k["name"] for k in kinds if row["company"].lower() in {n.lower() for n in k.get("names", [])}), None)
     by_signal = next((k["name"] for k in kinds if set(k["signals"]) & set(row["signals"])), None)
-    if found := named(row["company"]) or by_signal or (row["signals"] != ["Hiring"] and named(row["title"])):
+    # Headlines about jobs and HR leaders say nothing about the trade: 'Learning & Development' does not make a school.
+    about = [x for x in row["signals"] if x not in ("Hiring", "New HR leader")]
+    if found := known or named(row["company"]) or by_signal or (about and named(row["title"], "title_words")):
         return found
     return "Other companies"
 
@@ -298,6 +301,9 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
         import jobsites
         more, worked, failed = jobsites.find(cfg, now, fetch, pause)
         rows, ok, errors = rows + more, ok + worked, errors + failed
+    alias = {k.lower(): v for k, v in cfg.get("alias", {}).items()}
+    for r in rows:
+        r["company"] = alias.get(r["company"].lower(), r["company"])
     return by_company(merge(rows), cfg), ok, errors
 
 
@@ -366,8 +372,16 @@ def add_sheet(rows, answer):
     named = [r for r in rows if r["company"]]
     for r, extra in zip(named, answer.get("rows", [])):
         r["sheet"] = extra
+    kept = []
+    for k in answer.get("kept", []):
+        # The news may now use a longer or shorter name for a company being followed up. Keep one row, with its status and contact.
+        same = next((r for r in named if same_company(r["company"], k["company"])), None)
+        if not same:
+            kept.append(k)
+        elif same.get("sheet", {}).get("status", "New") in ("", "New"):
+            same["sheet"] = {**same.get("sheet", {}), **{a: b for a, b in k.get("sheet", {}).items() if b}}
     return rows + [{"score": 0, "priority": "C", "signals": [], "why": "", "title": "", "url": "", "source": "Your sheet", "find_contact": "",
-                    "places": [], "early": False, "date": ""} | k for k in answer.get("kept", [])]
+                    "places": [], "early": False, "date": ""} | k for k in kept]
 
 
 def write_csv(rows, path):

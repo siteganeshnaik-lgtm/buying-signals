@@ -53,6 +53,8 @@ After you sign in, **Events** lists upcoming expos, trade fairs and HR meetups i
 
 **Report** sums up the best events, trips, companies and next steps for the period you choose, with PDF, Excel and calendar downloads.
 
+**Follow-ups and names:** a follow-up date chosen in the app stands until someone changes the date in the sheet. When the news writes a company's name differently, it keeps its status, contact and history. Fixed names and types are under `[alias]` and `[[sector]]` in `config.toml`.
+
 **Team notes** (`web/team.js`): each event can have an owner, a follow-up date, a result, notes and the people met there. The Report tab shows what is due, who is doing what and a short summary to copy.
 - Staff and partners are added under "Your team" in Report. Owners are chosen from that list. It is a list of names, not separate logins: everyone uses the same password.
 - Notes are kept on the app's server and shared with everyone who signs in. Each browser also keeps a copy until sign-out, for times without a connection.

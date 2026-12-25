@@ -34,6 +34,15 @@ const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(b
   "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers}});
 const isoDay = ms => new Date(ms + 5.5 * HOUR).toISOString().slice(0, 10);   // the date in India
 
+// 'Norton' and 'Norton Motorcycles' are one company. signals.py has the same rule in same_company().
+const words = name => String(name || "").toLowerCase().replace(/\b(limited|ltd|pvt|private|inc|group|india)\b|[^\p{L}\p{N}_\s]/gu, "").split(/\s+/).filter(Boolean);
+const sameWords = (a, b) => {
+  if (a.length > b.length) [a, b] = [b, a];
+  return a.join("").length >= 4 && (a.every((w, i) => w === b[i]) || a.every((w, i) => w === b[b.length - a.length + i])) || (a.length > 0 && a.join("") === b.join(""));
+};
+// A phone number may start with a plus sign. Anything else that a spreadsheet could run as a formula gets a ' in front.
+const cellText = v => { const s = Array.isArray(v) ? v.join(", ") : String(v ?? ""); return '"' + (/^\+?[\d\s()-]+$/.test(s) ? s : s.replace(/^[=+\-@\t\r]/, "'$&")).replace(/"/g, '""') + '"' };
+
 class Refused extends Error { constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra } }
 
 export class Store extends DurableObject {
@@ -51,6 +60,7 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, what TEXT);
       CREATE TABLE IF NOT EXISTS handed(kind TEXT, id TEXT, at INTEGER, PRIMARY KEY(kind, id));
       CREATE TABLE IF NOT EXISTS history(id TEXT, signal TEXT, at INTEGER, title TEXT, PRIMARY KEY(id, signal));
+      CREATE TABLE IF NOT EXISTS dates(id TEXT PRIMARY KEY, follow TEXT, sheet TEXT);
       CREATE TABLE IF NOT EXISTS tries(who TEXT, at INTEGER);`);
   }
 
@@ -72,6 +82,7 @@ export class Store extends DurableObject {
       const route = {
         "GET /me": () => json(this.me(me)), "POST /touch": () => json({ok: true}), "POST /logout": () => this.logout(me),
         "GET /data": () => json(this.data()), "POST /status": async () => json(await this.mark(await this.body(request))),
+        "POST /follow": async () => json(this.followOn(await this.body(request))),
         "POST /team": async () => json(this.team(await this.body(request))),
         "POST /write": async () => json(await this.write(await this.body(request))), "POST /ask": async () => json(await this.ask(await this.body(request))),
         "POST /handover": async () => json(await this.handover(await this.body(request))),
@@ -159,7 +170,7 @@ export class Store extends DurableObject {
   }
   data() {
     const past = {}; for (const h of this.all("SELECT * FROM history ORDER BY at DESC")) (past[h.id] ||= []).push({signal: h.signal, at: h.at, title: h.title});
-    const rows = this.all("SELECT * FROM leads WHERE live = 1 OR status IN ('Contacted', 'Replied', 'Meeting', 'Quoted')").map(l => ({...this.row(l), history: past[l.id] || []}))
+    const rows = this.all("SELECT * FROM leads WHERE live = 1 OR status NOT IN ('', 'Skipped')").map(l => ({...this.row(l), history: past[l.id] || []}))
       .sort((a, b) => b.score - a.score || (b.date || "").localeCompare(a.date || ""));
     const sheet = this.get("sheet");
     return {market: this.market(), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false),
@@ -175,10 +186,27 @@ export class Store extends DurableObject {
     if (l.status !== status) {
       const soon = isoDay(now + 3 * DAY), follow = status === "Contacted" && !(l.follow > isoDay(now)) ? soon : l.follow;
       this.sql.exec("UPDATE leads SET status = ?, status_at = ?, follow = ?, pending = 1, changed = ? WHERE id = ?", status, now, follow, now, l.id);
+      if (follow !== l.follow) this.sql.exec("DELETE FROM dates WHERE id = ?", l.id);
       this.emit("lead.status_changed", {...l, status, follow, changed: now}, {previous_status: l.status || "To review"});
     }
     const saved = await this.toSheet(l.id), [after] = this.all("SELECT * FROM leads WHERE id = ?", l.id);
     return {ok: true, status: after.status, follow: after.follow, sheet: saved};
+  }
+  /** The follow-up date to use. A date chosen in the app stands until someone changes the date in the sheet. */
+  followOf(id, sheet) {
+    const [d] = this.all("SELECT * FROM dates WHERE id = ?", id); if (!d) return sheet;
+    if (d.sheet === null) { this.sql.exec("UPDATE dates SET sheet = ? WHERE id = ?", sheet, id); return d.follow }
+    if (d.sheet === sheet) return d.follow;
+    this.sql.exec("DELETE FROM dates WHERE id = ?", id); return sheet;
+  }
+  followOn({id, follow}) {
+    const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
+    if (follow !== "" && !(/^\d{4}-\d\d-\d\d$/.test(follow) && Date.parse(follow))) throw new Refused(400, "Choose a date.");
+    // The sheet's own date is noted at the next update, to notice when someone changes it there.
+    const [d] = this.all("SELECT sheet FROM dates WHERE id = ?", l.id);
+    this.sql.exec("INSERT OR REPLACE INTO dates VALUES(?, ?, ?)", l.id, follow, d ? d.sheet : null);
+    if (l.follow !== follow) { const now = Date.now(); this.sql.exec("UPDATE leads SET follow = ?, changed = ? WHERE id = ?", follow, now, l.id); this.emit("lead.status_changed", {...l, follow, changed: now}, {previous_status: l.status || "To review"}) }
+    return {ok: true, follow};
   }
   /** Save a lead's status in the Google Sheet. If that fails it stays pending, and the next update tries again. */
   async toSheet(id) {
@@ -188,7 +216,7 @@ export class Store extends DurableObject {
       const r = await fetch(sheet.post, {method: "POST", signal: AbortSignal.timeout(20e3), body: JSON.stringify({status: {company, status: l.status === "Skipped" ? "Skip" : l.status || "New"}})});
       const answer = await r.json();
       if (!answer.ok) return false;
-      this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", answer.follow || l.follow, id, l.status);
+      this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", this.followOf(id, answer.follow || "") || l.follow, id, l.status);
       return true;
     } catch { return false }
   }
@@ -209,7 +237,8 @@ export class Store extends DurableObject {
     if (!this.env.AI) throw new Refused(503, "The AI helper is not switched on.");
     let limit = false;
     for (const model of MODELS) try {
-      const r = await this.env.AI.run(model, {messages: [{role: "system", content: system}, {role: "user", content: user}], max_tokens: max, max_completion_tokens: max, temperature: .5});
+      let timer; const slow = new Promise((_, no) => { timer = setTimeout(() => no(Error("too slow")), 30e3) });
+      const r = await Promise.race([slow, this.env.AI.run(model, {messages: [{role: "system", content: system}, {role: "user", content: user}], max_tokens: max, max_completion_tokens: max, temperature: .5})]).finally(() => clearTimeout(timer));
       const said = r?.choices?.[0]?.message?.content ?? r?.response ?? r?.output?.flatMap(o => o.type === "message" ? o.content.map(c => c.text) : []).join("");
       if (typeof said === "string" && said.trim()) return said.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*\*/g, "").trim();
     } catch (e) { console.error("AI", model, String(e.message).slice(0, 200)); limit ||= /neuron|allocation|4006|quota/i.test(e.message) }
@@ -299,13 +328,22 @@ export class Store extends DurableObject {
     let added = 0;
     this.ctx.storage.transactionSync(() => {
       const old = new Map(this.all("SELECT * FROM leads").map(l => [l.id, l])), seen = new Set();
-      for (const [id, {sheet, ...r}] of rows) {
+      // The news may use a longer or shorter name for a company we already have. It keeps its place, status and history.
+      const inBatch = new Set(rows.map(([id]) => id)), spare = [...old.values()].filter(o => !inBatch.has(o.id)).map(o => [o, words(JSON.parse(o.data).company)]).filter(([, w]) => w.length).sort(([a], [b]) => !!b.status - !!a.status || b.changed - a.changed);
+      for (let [id, {sheet, ...r}] of rows) {
+        let renamed = false;
+        if (!old.has(id) && r.company) { const w = words(r.company), i = spare.findIndex(([, x]) => sameWords(w, x)); if (i >= 0) { id = spare[i][0].id; spare.splice(i, 1) } }
         if (seen.has(id)) continue; seen.add(id);
+        const before = old.has(id) ? JSON.parse(old.get(id).data) : null;
+        if (before && r.company && (before.company !== r.company || before.was)) {
+          renamed = before.company !== r.company; r.was = renamed ? before.company : before.was;
+          const had = JSON.parse(old.get(id).sheet || "{}"); if (sheet && Object.keys(sheet).length) for (const k of ["phone", "email", "person", "notes"]) sheet[k] ||= had[k];
+        }
         for (const s of r.signals || []) this.sql.exec("INSERT INTO history VALUES(?, ?, ?, ?) ON CONFLICT(id, signal) DO UPDATE SET at = excluded.at, title = excluded.title WHERE excluded.title != title AND excluded.at > at", id, s, Date.parse(r.date) || at, r.title || "");
-        const o = old.get(id), known = sheet && Object.keys(sheet).length > 0, mine = o && (o.pending || o.status_at > at);
+        const o = old.get(id), known = sheet && Object.keys(sheet).length > 0, mine = o && (o.pending || o.status_at > at || (renamed && o.status));
         // A company known only from the sheet has no headline of its own any more, so keep the one we had.
         const data = JSON.stringify(o && !r.date ? JSON.parse(o.data) : r), sheetText = known ? JSON.stringify(sheet) : o?.sheet || "{}";
-        const status = known && !mine ? fromSheet(sheet.status) : o?.status || "", follow = known && !mine ? sheet.follow || "" : o?.follow || "";
+        const status = known && !mine ? fromSheet(sheet.status) : o?.status || "", follow = known && !mine ? this.followOf(id, sheet.follow || "") : o?.follow || "";
         if (!o) {
           this.sql.exec("INSERT INTO leads VALUES(?, ?, ?, ?, ?, ?, 0, 1, ?, ?)", id, data, sheetText, status, at, follow, Date.parse(sheet?.first) || now, now);
           added++; if (!firstRun && r.date) this.emit("lead.created", {id, data, sheet: sheetText, status, follow, live: 1, first: now, changed: now});
@@ -314,12 +352,13 @@ export class Store extends DurableObject {
         const main = (d, s) => { const x = JSON.parse(d), y = JSON.parse(s); return JSON.stringify([x.title, x.signals, x.priority, x.url, y.line, y.phone, y.email, y.person, y.notes]) };
         const changed = status !== o.status || follow !== o.follow || !o.live || main(data, sheetText) !== main(o.data, o.sheet) ? now : o.changed;
         if (changed === o.changed && data === o.data && sheetText === o.sheet) continue;
-        this.sql.exec("UPDATE leads SET data = ?, sheet = ?, status = ?, status_at = ?, follow = ?, live = 1, changed = ? WHERE id = ?", data, sheetText, status, status !== o.status ? at : o.status_at, follow, changed, id);
+        this.sql.exec("UPDATE leads SET data = ?, sheet = ?, status = ?, status_at = ?, follow = ?, live = 1, changed = ?, pending = ? WHERE id = ?", data, sheetText, status, status !== o.status ? at : o.status_at, follow, changed, renamed && status ? 1 : o.pending, id);
         if (status !== o.status) this.emit("lead.status_changed", {...o, data, sheet: sheetText, status, follow, changed}, {previous_status: o.status || "To review"});
       }
       for (const [id, o] of old) if (o.live && !seen.has(id)) this.sql.exec("UPDATE leads SET live = 0, changed = ? WHERE id = ?", now, id);
       this.sql.exec("DELETE FROM leads WHERE live = 0 AND status = '' AND changed < ?", now - 90 * DAY);
       this.sql.exec("DELETE FROM history WHERE at < ? OR id NOT IN (SELECT id FROM leads)", now - 365 * DAY);
+      this.sql.exec("DELETE FROM dates WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM sessions WHERE seen < ?", now - 180 * DAY);
       this.set("updated", sent.updated); this.set("failed", sent.failed || 0);
       if (sent.events) this.set("events", sent.events);
@@ -470,8 +509,8 @@ export class Store extends DurableObject {
     const whole = (k, other, most) => { const n = q.get(k) === null ? other : Number(q.get(k)); if (!Number.isInteger(n) || n < 1 || n > most) throw new Refused(400, `${k} must be a whole number from 1 to ${most}.`); return n };
     const csv = q.get("format") === "csv", size = whole("per_page", csv ? 1000 : 100, 1000), page = whole("page", 1, 1e6), total = list.length, part = list.slice((page - 1) * size, page * size);
     if (!csv) return json({data: part, page, per_page: size, total, next_page: page * size < total ? page + 1 : null, data_updated: this.get("updated")});
-    const cols = Object.keys(part[0] || {id: 1}), cell = v => '"' + (Array.isArray(v) ? v.join(", ") : String(v ?? "")).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""') + '"';
-    return new Response("\ufeff" + [cols.join(","), ...part.map(r => cols.map(c => cell(r[c])).join(","))].join("\r\n"), {headers: {"Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "X-Total-Count": String(total)}});
+    const cols = Object.keys(part[0] || {id: 1});
+    return new Response("\ufeff" + [cols.join(","), ...part.map(r => cols.map(c => cellText(r[c])).join(","))].join("\r\n"), {headers: {"Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "X-Total-Count": String(total)}});
   }
 
   // ---- Pushing to a CRM (webhooks)

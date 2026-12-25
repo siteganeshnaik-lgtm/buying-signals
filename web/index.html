@@ -42,6 +42,7 @@ h3{font-size:1rem;margin:1.25rem 0 .5rem}#today li:not(#tdList li){grid-template
 .note{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin:.75rem 0;padding:.4rem .4rem .4rem .9rem;border:1px solid var(--accent);border-radius:8px;min-height:44px}
 .foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline}#more{display:block;margin:1rem auto 0}
 @media(max-width:36rem){.cats{flex-wrap:nowrap;overflow-x:auto;margin-inline:-1rem;padding:2px 1rem .4rem}.cats button{flex:none}#signals li,#today li,#today li:not(#tdList li){grid-template-columns:minmax(0,1fr)}#signals li>select,#tdList li>select{grid-column:1;justify-self:start}#signals .bar select{flex:1 1 8rem;min-width:0}#signals .bar input{flex-basis:100%}.offer{flex-direction:column}}
+#said{position:sticky;top:.5rem;z-index:1;background:var(--card)}.acts:has(.field){align-items:end}.acts .field input{width:auto}
 #settings{overflow-wrap:anywhere}#settings h2{margin-top:2rem}#settings form.bar{align-items:end;margin:.75rem 0}#settings form.bar .field{flex:1 1 14rem}#settings form.bar input{flex:none}
 #settings li{grid-template-columns:minmax(0,1fr) auto}#settings code,#settings pre{font:.85rem/1.5 ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:8px}#settings pre{padding:.75rem;overflow-x:auto;margin:.5rem 0}#settings code{padding:.1rem .35rem}
 .ticks{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem}.ticks label{display:flex;gap:.5rem;align-items:center;min-height:44px}.ticks input{min-height:0;width:1.15rem;height:1.15rem;accent-color:var(--accent)}
@@ -58,6 +59,7 @@ h3{font-size:1rem;margin:1.25rem 0 .5rem}#today li:not(#tdList li){grid-template
 <section id="app" hidden>
   <div class="tabs"><button id="tabToday" aria-pressed="true">Today</button><button id="tabSignals" aria-pressed="false">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button><button id="tabReport" aria-pressed="false">Report</button><button id="tabSettings" aria-pressed="false">Settings</button><button id="out">Sign out</button></div>
   <p class="note" id="idle" role="alert" hidden><span></span><button>Stay signed in</button></p>
+  <p class="note" id="said" role="status" hidden><span></span><button>Undo</button></p>
   <section id="today" hidden>
   <h1>Today</h1><p class="soft" id="tdMeta"></p>
   <form class="bar" id="askForm"><label class="field">Ask about your leads<input id="askQ" maxlength="500" required autocomplete="off" placeholder="Which hospitals in Chennai should I call first?"></label><button class="main">Ask</button></form>
@@ -78,7 +80,6 @@ h3{font-size:1rem;margin:1.25rem 0 .5rem}#today li:not(#tdList li){grid-template
   <select id="place" aria-label="Place"><option value="">All places</option></select>
   <select id="st" aria-label="Status"><option value="open">To review</option><option value="due">Follow-up due</option><option value="active">In progress</option><option value="closed">Won or lost</option><option value="Skipped">Skipped</option><option value="">Every status</option></select>
   <select id="sort" aria-label="Order"><option value="best">Strongest first</option><option value="new">Newest first</option></select></div>
-  <p class="note" id="said" role="status" hidden><span></span><button>Undo</button></p>
   <ul id="list"></ul><p id="none" hidden></p><button id="more" hidden>Show more</button>
   <p class="soft foot"><button id="re">Refresh</button><button id="csv">Download for Excel</button><a id="sheet" target="_blank" rel="noreferrer" hidden>Open your sheet</a></p>
   </section>

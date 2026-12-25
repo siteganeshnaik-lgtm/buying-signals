@@ -28,6 +28,8 @@ def parse(site, headline):
     if not m or re.search(r"(?i)\b(vacanc|jobs in\b|openings)", headline):
         return None
     name = re.sub(LEGAL, "", re.sub(LEGAL, "", m["company"].strip())).strip(" .,-")
+    name = re.sub(r"\s*[\[(][^\])]*[\])]\s*$", "", name)   # 'Acme Llp [ Pune ]'
+    name = re.sub(LEGAL, "", name).strip(" .,-")
     name = re.sub(r"^(?i:m/s\.?|ms\.?) (?=[A-Z])", "", name)
     if name.islower() or (name.isupper() and len(name) > 5):
         name = name.title()

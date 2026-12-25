@@ -72,7 +72,7 @@ async function mark(r, s, undo) {
   settle(); draw(); drawReport();
   if (focus && document.activeElement === document.body) ([...$("list").querySelectorAll("details")].find(d => d.dataset.id === focus)?.closest("li").querySelector("select") || $("list").querySelector("select"))?.focus();
   const name = r.company || "This lead", text = undo ? `${name} is back to ${s || "To review"}.` : `${name}: ${s || "To review"}.`;
-  const tell = more => { $("said").hidden = false; $("said").firstChild.textContent = text + more; $("said").lastChild.hidden = !!undo; $("said").lastChild.onclick = () => mark(r, before, true) };
+  const tell = more => tellAll(text + more, undo ? null : () => mark(r, before, true));
   tell(" Saving…");
   const a = await push(r);
   if (marks[id(r)] !== s) return;
@@ -90,6 +90,9 @@ function el(tag, cls, text) { const e = document.createElement(tag); e.className
 const ORDER = ["New office", "New factory", "Hiring 100+", "New HR leader", "New hospital", "New school", "New college", "Real estate launch", "New hotel", "New showroom", "Medical device launch", "Product launch", "Big order win", "Merger", "Award win", "Funding", "Milestone", "Hiring"];
 const title = s => s === "Hiring" ? "Other hiring" : s;
 const inCat = (r, c) => c === "all" || (c === "best" ? r.priority === "A" : r.signals.includes(c));
+// Earlier kinds of news about a company. A bigger or smaller hiring wave is still the same kind.
+const kindOf = s => s.replace(/ 100\+$/, "");
+const earlier = r => (r.history || []).filter((h, i, all) => !r.signals.some(s => kindOf(s) === kindOf(h.signal)) && all.findIndex(o => kindOf(o.signal) === kindOf(h.signal)) === i);
 const isDue = r => ACTIVE.includes(marks[id(r)]) && !!r.follow && r.follow <= iso(today());
 let only = null;   // a set of companies chosen on the Today page: {label, ids}
 // Everything the search, type, place and status filters allow, before a category is chosen.
@@ -127,9 +130,18 @@ let fresh = new Set();
 // Puts companies in a list and keeps the opened ones open.
 function fill(where, rows) {
   const open = new Set([...$(where).querySelectorAll("details[open]")].map(d => d.dataset.id));
-  $(where).replaceChildren(...rows.map(r => { const li = lead(r), d = li.querySelector("details"); d.dataset.id = id(r); d.open = open.has(id(r)); return li }));
+  $(where).replaceChildren(...rows.map(r => { const li = lead(r, where), d = li.querySelector("details"); d.dataset.id = id(r); d.open = open.has(id(r)); return li }));
 }
-function lead(r) {
+// A line at the top of the page, for example after a status was saved.
+function tellAll(text, undo) { $("said").hidden = false; $("said").firstChild.textContent = text; $("said").lastChild.hidden = !undo; $("said").lastChild.onclick = undo || null }
+// Forms being filled in, and messages just written, stay when the list is drawn again.
+const working = new Map();
+function keepForm(where, kind, r, make) {
+  const key = [where, kind, id(r)].join("|"), old = working.get(key);
+  if (old?.querySelector("form")) return old;
+  const box = make(); working.set(key, box); return box;
+}
+function lead(r, where) {
   const li = el("li", "", ""), mid = el("div", "", ""), s = el("select", "", ""), head = el("div", "name", r.company || "Company not clear"), sheet = r.sheet || {};
   const pill = (text, key) => head.append(" ", el("span", "pill" + (key ? " key" : ""), text));
   for (const x of r.signals) if (x !== cat) pill(title(x));
@@ -139,7 +151,15 @@ function lead(r) {
   mid.append(head, el("p", "", [r.why, r.size && !r.why.includes(r.size) && "Size in the news: " + r.size].filter(Boolean).join(". ") + (r.why ? "." : "")));
   if (!marks[id(r)] && advice(r)) mid.append(el("p", "soft tag", advice(r)));
   if (ACTIVE.includes(marks[id(r)]) && r.follow) mid.append(el("p", isDue(r) ? "hot" : "soft", (isDue(r) ? "Follow-up due since " : "Follow up on ") + short(day(r.follow)) + "."));
-  const past = (r.history || []).filter(h => !r.signals.includes(h.signal));
+  if (ACTIVE.includes(marks[id(r)])) {
+    const acts = el("div", "acts", ""), set = async follow => {
+      try { const a = await api("/follow", {id: r.id, follow}); r.follow = a.follow; draw(); drawReport(); tellAll(r.follow ? `${r.company}: follow up on ${short(day(r.follow))}.` : `${r.company}: no follow-up planned.`) }
+      catch (x) { tellAll(x.status ? x.message : "The date was not saved. The server could not be reached.") }
+    };
+    const date = dated("Next follow-up", r.follow, v => { if (v !== (r.follow || "") && (!v || v > "2020")) set(v) });
+    acts.append(date, button("In 3 days", () => set(iso(add(today(), 3)))), button("In a week", () => set(iso(add(today(), 7)))), ...(r.follow ? [button("No follow-up", () => set(""))] : [])); mid.append(acts);
+  }
+  const past = earlier(r);
   if (past.length) mid.append(el("p", "soft", "Earlier: " + past.slice(0, 3).map(h => `${title(h.signal).toLowerCase()} in ${new Date(h.at).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}`).join(", ") + "."));
   const more = el("details", "soft", ""); more.append(el("summary", "", "Message, contact and source"));
   if (sheet.line) {
@@ -156,8 +176,8 @@ function lead(r) {
   if (sheet.notes) more.append(el("p", "", "Your note: " + sheet.notes));
   if (r.title) { const p = el("p", "", ""); p.append(link(r.title, r.url)); more.append(p) }
   more.append(el("p", "", [`Priority ${r.priority}, score ${r.score}`, (r.places || []).slice(0, 4).join(", "), r.date && short(new Date(r.date)), r.source].filter(Boolean).join(" · ")));
-  if (r.company) more.append(el("p", "", "Why this rank: " + smart(r).why.join(", ") + "."), writer(r));
-  if (r.company) more.append(giftflow("lead", r.id, {company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")}));
+  if (r.company) more.append(el("p", "", "Why this rank: " + smart(r).why.join(", ") + "."), keepForm(where, "write", r, () => writer(r)));
+  if (r.company) more.append(keepForm(where, "giftflow", r, () => giftflow("lead", r.id, {company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")})));
   mid.append(more);
   s.ariaLabel = "Status for " + (r.company || r.title);
   for (const v of ["", ...STEPS]) s.add(new Option(v || "To review", v));
@@ -170,6 +190,7 @@ function draw() {
   const present = new Set(data.rows.flatMap(r => r.signals));
   const list = ["best", ...ORDER.filter(s => present.has(s)), ...[...present].filter(s => !ORDER.includes(s)).sort(), "all"];
   const at = document.activeElement?.dataset?.cat;
+  if (!list.includes(cat)) cat = "best";   // chosen before the last update, and now empty
   $("cats").replaceChildren(...list.map(c => {
     const b = el("button", "", c === "best" ? "Best leads " : c === "all" ? "All " : title(c) + " "); b.append(el("span", "", pool.filter(r => inCat(r, c)).length));
     b.dataset.cat = c; b.ariaPressed = String(c === cat); b.onclick = () => { cat = c; limit = 15; draw() }; return b;
@@ -323,6 +344,7 @@ function drawEvents() {
 const TABS = {today: "tabToday", signals: "tabSignals", events: "tabEvents", report: "tabReport", settings: "tabSettings"};
 function show(tab) {
   if (!TABS[tab]) tab = "today";
+  if ($(tab).hidden) $("said").hidden = true;
   for (const [t, b] of Object.entries(TABS)) { $(t).hidden = t !== tab; $(b).ariaPressed = String(t === tab) }
   if (tab === "report") drawReport();
   if (tab === "settings") drawSettings();
@@ -427,14 +449,18 @@ async function resume() {
   let said = ""; try { said = sessionStorage.said || ""; delete sessionStorage.said } catch {}
   try { const m = await api("/me"); logoutAfter = m.logout; await start() }
   catch (e) {
+    // No answer is not a sign-out: wait for the server instead of asking for the password again.
+    if (!e.status || e.status >= 500) { if (data) return; try { if (said) sessionStorage.said = said } catch {} $("wait").textContent = e.status || e instanceof TypeError ? "The server could not be reached. Trying again…" : e.message; setTimeout(resume, 5000); return }
     $("wait").hidden = true; $("app").hidden = true; $("login").hidden = false; $("pw").focus();
-    $("err").textContent = said || (e.status === 401 ? (e.message === "Please sign in." ? "" : e.message) : e.status ? e.message : "The server could not be reached. Check your connection and refresh the page.");
+    $("err").textContent = said || (e.message === "Please sign in." ? "" : e.message);
   }
 }
 $("re").onclick = () => refresh(true);
 for (const i of ["q", "sector", "place", "sort"]) $(i).oninput = () => { limit = 15; draw() };
 $("st").oninput = () => { limit = 15; if ($("st").value !== "open") cat = "all"; draw() };
-$("due").lastChild.onclick = () => { $("st").value = "due"; $("st").oninput() };
+// Clears the other filters, so that the number on the button is what appears.
+function showDue() { only = null; for (const i of ["q", "sector", "place"]) $(i).value = ""; $("st").value = "due"; $("st").oninput(); show("signals") }
+$("due").lastChild.onclick = showDue;
 $("more").onclick = () => { limit += 15; draw() };
 for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt", "evSort"]) $(i).oninput = drawEvents;
 for (const i of ["rpDays", "rpCity"]) $(i).oninput = drawReport;
@@ -445,7 +471,8 @@ $("tabEvents").onclick = () => show("events");
 $("tabReport").onclick = () => show("report");
 $("tabSettings").onclick = () => show("settings");
 function download(name, cols, rows) {
-  const cell = v => '"' + String(v ?? "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  // A phone number may start with a plus sign. Anything else that a spreadsheet could run as a formula gets a ' in front.
+  const cell = v => { const s = String(v ?? ""); return '"' + (/^\+?[\d\s()-]+$/.test(s) ? s : s.replace(/^[=+\-@\t\r]/, "'$&")).replace(/"/g, '""') + '"' };
   const text = "\ufeff" + [cols, ...rows.map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(",")).join("\r\n");
   save(name, text, "text/csv");
 }

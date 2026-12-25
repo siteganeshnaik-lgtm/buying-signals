@@ -27,7 +27,7 @@ fit_words = ["employees", "engineers", "freshers", "campus", "headcount", "workf
 fit_points = 5          # for each word, up to three
 hot = 87                # at or above this is priority A
 warm = 74               # at or above this is priority B; the rest are C
-skip = ["Australia", "Liverpool", "UWA", "Kumaraswamy", "Ashwini Vaishnaw", "GCC", "DGCA", "Great Place To Work®"]  # names to leave out: places and others that are not possible customers
+skip = ["Australia", "Liverpool", "UWA", "Kumaraswamy", "Ashwini Vaishnaw", "GCC", "DGCA", "Great Place To Work®", "Karthikeyan Venkataraman", "UoH", "Interview Master"]  # names to leave out: places and others that are not possible customers
 many = 100              # hiring this many people or more is shown as "Hiring 100+"
 contact_role = "HR head"  # used for the LinkedIn people-search link
 # Results containing these are dropped.
@@ -236,39 +236,59 @@ drop = ["court", "toll", "restraining", "stay order", "GST order", "tax order", 
 need_company = true
 need_place = true
 
-# What kind of organisation it is. Words in the name decide first, then the signal, then words in the headline.
+# Other names for the same company, shown under one name.
+[alias]
+"IHG Hotels & Resorts" = "IHG"
+"United Health's Optum" = "UnitedHealth Group"
+"CBA Services" = "Commonwealth Bank of Australia"
+"L&T" = "Larsen & Toubro"
+"AccorHotel" = "Accor"
+"Vodafoneidea" = "Vodafone Idea"
+"Tranetechnologies" = "Trane Technologies"
+"PEP Schoolv2" = "PEP School"
+
+# What kind of organisation it is. "names" lists companies whose name does not say it. Then words in the name decide, then the signal, then words in the headline.
 [[sector]]
 name = "Hospitals and health"
+names = ["Intuitive Surgical", "Novozymes", "Dr Reddy's Laboratories", "AbbVie", "UnitedHealth Group", "Eurofins", "ICON plc", "AliveCor India", "R1 Rcm", "GHX", "Sagility", "Biolab Ivd", "Sai Parenterals", "Vecura Wellness", "Microsmiles Dental Care", "Nipro Weitek", "Avantor", "Konovo"]
 signals = ["New hospital", "Medical device launch"]
 words = ["hospital", "hospitals", "healthcare", "health", "clinic", "medical", "medtech", "pharma", "diagnostics", "biotech", "life sciences"]
 [[sector]]
 name = "Schools and colleges"
+names = ["Scaler", "byteXL", "FACE Prep"]
 signals = ["New school", "New college"]
 words = ["school", "schools", "college", "university", "academy", "institute", "education", "learning", "edtech"]
 [[sector]]
 name = "Real estate"
+names = ["CapitaLand", "Simpliwork", "Table Space", "Gopalan Workspace", "Colliers", "NoBroker.com", "Embassy", "Space Matrix", "Aruna Promoters"]
 signals = ["Real estate launch"]
 words = ["realty", "estates", "developers", "builders", "properties", "constructions", "housing", "real estate"]
 [[sector]]
 name = "Hotels and travel"
+names = ["Accor", "Cgh Earth", "Tajsats", "AbhiBus", "Navan", "SIXT", "Origin Tours", "City Cruze", "RAL Aviation Services"]
 signals = ["New hotel"]
 words = ["hotel", "hotels", "resort", "resorts", "hospitality", "airlines"]
 [[sector]]
 name = "Factories and engineering"
+names = ["BASF", "Bosch Group", "Wabtec", "Smiths Group", "Continental Group Sector ContiTech", "Alstom Grid", "Larsen & Toubro", "AECOM", "Ramboll", "Egis Group", "ASSYSTEM", "Rotork", "Trane Technologies", "Welspun", "Anton Paar", "Avery Dennison", "Cyient", "Utthunga", "Aumovio", "Syngenta Group", "ADM", "NMDC", "SpaceX", "Toyota", "ENNOVI", "Acron Aviation", "MRK Roofing System", "Aarvy Enginnering", "ChargePoint", "Fictiv", "Xometry", "Unimech"]
 signals = ["New factory"]
 words = ["motors", "motor", "motorcycles", "industries", "engineering", "steel", "aerospace", "electronics", "semiconductor", "cement", "manufacturing", "textiles", "power", "energy"]
 [[sector]]
 name = "Banks and finance"
+names = ["CRED", "Zeta", "Razorpay", "Groww", "Wise", "Payoneer", "Tide", "EarnIn", "Experian", "AXA Global", "Coface", "Ethos Life", "Arcesium", "Point72", "IQ-EQ", "Rupeek", "Vvrs Chit Fund Tamilnadu", "Taniksha Financial Services", "Capco", "Axi", "Stripe"]
 signals = []
 words = ["bank", "finance", "insurance", "capital", "fintech", "payments", "securities", "wealth"]
 [[sector]]
 name = "Shops and consumer brands"
+names = ["Meesho", "H&M Group", "DMart", "Furlenco", "Coupang", "Mattel", "Swiggy", "Instamart", "Grab", "Deliveroo", "Target", "Wipro Consumer Care", "Aroma Bakery", "Mokobara", "Apple"]
 signals = ["New showroom", "Product launch"]
 words = ["foods", "retail", "jewellers", "jewellery", "fashion", "brands", "furniture"]
 [[sector]]
 name = "Technology"
+names = ["Google", "LinkedIn", "GitLab", "Okta", "MongoDB", "Rubrik", "Zscaler", "Databricks", "Cognizant", "Capgemini", "HCLTech", "Infosys BPM", "Freshworks", "InMobi", "Sarvam", "Sopra Steria", "Endava", "Apexon", "Valtech", "Version 1", "INDEGENE", "BETSOL", "UST", "Everpure", "Tieto", "Orion Innovation", "Sutherland", "WNS Global Services", "Firstsource", "IntouchCX", "HighRadius", "Five9", "Kaseya", "Zillow", "OneTrust", "Ensono", "Smartsheet", "SonicWall", "Yext", "Hurix", "Tekion", "Genesys", "Commvault", "Celonis", "Backbase", "DigitalOcean", "KnowBe4", "Reltio", "Netradyne", "Toast", "Motive", "Appian Corporation", "Anthropic", "Truecaller", "SiFive", "Sigmoid", "Arista Networks", "Miratech", "Neurealm", "Sage", "Reo.Dev", "Vodafone Idea", "SAP IT Business Systeme", "LTM", "Roboyo", "Planit Testing India", "Thakral One", "PrivacySEK", "Bahwan Cybertek", "Cogent Automation", "Siera IT Services", "NeuraFlash, Part of Accenture", "Hudini", "NielsenIQ", "The Nielsen Company", "TartanSense", "DSP", "Zenoti", "Netskope", "Samsara", "Mixpanel", "slice", "Observe.AI"]
 signals = []
-words = ["technologies", "technology", "tech", "software", "systems", "digital", "data", "labs", "AI", "infotech", "cloud", "GCC", "global capability centre", "solutions", "startup"]
+words = ["technologies", "technology", "tech", "software", "systems", "digital", "data", "labs", "AI", "infotech", "cloud", "solutions"]
+title_words = ["startup", "start-up", "software", "SaaS"]   # "GCC", "AI" and "data" are in headlines about every trade
 
 # Openings on companies' own public job boards.
 # To add one, open its careers page: the link shows the service and the board name,
@@ -334,4 +354,4 @@ skip_companies = ["staffing", "recruit", "placement", "manpower", "consultan", "
                   "adecco", "ciel hr", "hr solution", "hr service", "hiring", "jobs", "undisclosed", "confidential", "leading", "important company",
                   "self-employed", "hirexa", "manpowergroup", "workforce", "executive search", "client of", "mnc", "people integra", "startup",
                   "outsourc", "naukri", "linkedin", "resourc", "hire", "h i r e", "recrew", "tekskills", "teamware", "artech", "antal",
-                  " job", "connecting 2 work", "umanist", "workfreaks", "axis services", "cent stone"]
+                  " job", "connecting 2 work", "umanist", "workfreaks", "axis services", "cent stone", "savanna hr", "ileadhr", "allegis", "bcforward", "fircroft", "supplychainhub"]

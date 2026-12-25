@@ -23,7 +23,7 @@ function smart(r) {
     const best = r.signals.map(x => [learn(pipeline.signals?.[x], 8), x]).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]))[0];
     if (best) give(best[0], `from your results with "${title(best[1]).toLowerCase()}" news`);
   }
-  give(Math.min(10, 5 * (r.history || []).filter(h => !r.signals.includes(h.signal)).length), "for earlier news about them");
+  give(Math.min(10, 5 * earlier(r).length), "for earlier news about them");
   if (r.sheet?.phone || r.sheet?.email) give(5, "because you have a contact");
   return {points, why};
 }
@@ -74,7 +74,7 @@ function drawToday() {
   const due = data.rows.filter(isDue), met = late();
   $("tdMeta").textContent = [new Date().toLocaleDateString("en-IN", {weekday: "long", day: "numeric", month: "long"}), many(open.length, "company", "companies") + " not contacted yet", many(due.length + met.length, "follow-up", "follow-ups") + " due"].join(" · ");
   const acts = el("div", "acts", "");
-  if (due.length) acts.append(button(many(due.length, "company", "companies") + " to follow up", () => { only = null; $("st").value = "due"; $("st").oninput(); show("signals") }));
+  if (due.length) acts.append(button(many(due.length, "company", "companies") + " to follow up", showDue));
   if (met.length) acts.append(button(many(met.length, "person", "people") + " to follow up", () => show("report")));
   $("tdDue").replaceChildren(acts);
 
