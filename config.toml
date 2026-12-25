@@ -337,6 +337,7 @@ boards = [
 # Job sites, read only through their headlines in Google News (see jobsites.py).
 [jobsites]
 sites = ["LinkedIn", "Naukri", "foundit", "Shine", "Apna"]
+small_sites = ["Cutshort", "Wellfound", "Internshala"]   # one search each
 weight = 55
 days = 14
 keep = 150              # at most this many companies from here
@@ -344,13 +345,15 @@ keep = 150              # at most this many companies from here
 search = '("talent acquisition" OR recruiter OR "HR manager" OR "HR head" OR "HR executive" OR "human resources")'
 cities = ['(Bengaluru OR Bangalore OR Mysuru)', '(Chennai OR Coimbatore OR Hosur)', '(Hyderabad OR Visakhapatnam)', '(Kochi OR Thiruvananthapuram)']
 office_search = '("new office" OR "new campus" OR GCC) (opened OR inaugurated OR opens)'
-office_days = 21
+office_days = 30
+leader_search = '("has joined" OR joining OR appoints OR appointed OR appointment) (CHRO OR "Head of HR" OR "Head of Human Resources" OR "HR Head" OR "Chief People Officer")'
+leader_days = 60
 leader_roles = ["director of human resources", "HR head", "head HR", "head of HR", "chief human resources officer", "CHRO", "HR director", "human resource director",
                 "human resources director", "HR manager", "human resources manager", "human resource manager", "talent acquisition manager", "talent acquisition lead"]
 skip_roles = ["bench sales", "us it", "us recruiter", "us staffing", "part time", "work from home", "freelance",
               "core HR", "JDE HR", "SAP HR", "SuccessFactors", "Workday", "HCM"]   # the last line is software work, not HR jobs
 # Recruiting agencies hire recruiters all the time, so they are not a signal. Any part of a name counts.
-skip_companies = ["staffing", "recruit", "placement", "manpower", "consultan", "consulting", "talent", "career", "teamlease", "quess", "randstad",
+skip_companies = ["gifting", "staffing", "recruit", "placement", "manpower", "consultan", "consulting", "talent", "career", "teamlease", "quess", "randstad",
                   "adecco", "ciel hr", "hr solution", "hr service", "hiring", "jobs", "undisclosed", "confidential", "leading", "important company",
                   "self-employed", "hirexa", "manpowergroup", "workforce", "executive search", "client of", "mnc", "people integra", "startup",
                   "outsourc", "naukri", "linkedin", "resourc", "hire", "h i r e", "recrew", "tekskills", "teamware", "artech", "antal",

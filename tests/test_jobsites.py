@@ -25,6 +25,9 @@ class T(unittest.TestCase):
             ("foundit", "Recruiter with 2 - 4 Years of Experience at nuplay ai in Bengaluru / Bangalore,India", ("Recruiter", "Nuplay Ai", "Bengaluru / Bangalore,India")),
             ("Shine", "Junior Recruiter Job in AngloFone at Coimbatore", ("Junior Recruiter", "AngloFone", "Coimbatore")),
             ("Apna", "HR Recruiter in Acme Foods Private Limited, Anna Nagar, Chennai", ("HR Recruiter", "Acme Foods", "Anna Nagar, Chennai")),
+            ("Cutshort", "Stance Health is hiring Receptionist job in Whitefield, Bangalore, Bengaluru (Bangalore)", ("Receptionist", "Stance Health", "Whitefield, Bangalore, Bengaluru (Bangalore)")),
+            ("Wellfound", "Lead - People Success at Wooqer • Bengaluru", ("Lead - People Success", "Wooqer", "Bengaluru")),
+            ("Internshala", "HR Generalist Internship in Coimbatore at Gateway Software Solutions", ("HR Generalist Internship", "Gateway Software Solutions", "Coimbatore")),
             ("Apna", "Bank Jobs In Hyderabad - 319+ Vacancies in December 2026", None), ("LinkedIn", "HR Executive", None),
         ]:
             self.assertEqual(j.parse(site, headline), want, headline)
@@ -33,6 +36,19 @@ class T(unittest.TestCase):
         import signals
         self.assertTrue(signals.same_company("DSP", "Dsp") and signals.same_company("FACE Prep", "FacePrep"))
         self.assertFalse(signals.same_company("DSP", "DSM") or signals.same_company("", ""))
+
+    def test_new_hr_leader(self):
+        for post, name in {
+            "Congratulations to A Modi on joining Murugappa Group as Business HR Head. Based in Chennai": "Murugappa Group",
+            "Thomas Mathew has been appointed Chief Human Resource Officer (CHRO) at V-Guard Industries Limited, effective December": "V-Guard Industries",
+            "Vasudha Pharma Chem Ltd. has appointed D Murthy as its Chief Human Resources Officer (CHRO)": "Vasudha Pharma Chem",
+            "S Ambuga has been appointed as Head of HR, India at ThoughtFocus An alumnus of": "ThoughtFocus",
+            "P George has joined Reliance Industries Limited as Vice President and Head HR, Navi Mumbai": None,
+            "Jacquelyn Palmer has been appointed as Chief Human Resources Officer (CHRO) at Samaritan, marking": None,
+            "CHRO meet in Chennai was a great evening": None,
+        }.items():
+            row = j.leader({"title": post, "source": "LinkedIn", "date": NOW, "url": "https://example.com"}, 1, 60, CFG)
+            self.assertEqual(row and row["company"], name, post)
 
     def test_find(self):
         def fetch(url):
@@ -44,7 +60,7 @@ class T(unittest.TestCase):
             if "naukri" in url:
                 return feed("Tester - Chennai - Acme Limited - 1 to 2 years of experience")
             if "site%3Alinkedin.com+" in url:
-                return feed("DSP has inaugurated a new Bengaluru office. Great day", "We’re opening a new office in Hyderabad", "Zed has opened its Pune office. Bengaluru next")
+                return feed("DSP has inaugurated a new Bengaluru office. Great day", "We’re opening a new office in Hyderabad", "Zed has opened its Pune office. Bengaluru next", "Yarrow opens its first GCC in Bhubaneswar with a big investment, while others debut the new Westin Bengaluru")
             return feed()
         rows, ok, errors = j.find(CFG, NOW, fetch, 0)
         self.assertEqual({r["company"] for r in rows}, {"Acme", "DSP"})

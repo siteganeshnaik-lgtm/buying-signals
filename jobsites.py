@@ -1,4 +1,4 @@
-"""Companies hiring on LinkedIn, Naukri, foundit, Shine and Apna, read from Google News search results.
+"""Companies hiring on public job sites, and their public LinkedIn and X posts, read from Google News search results.
 
 Google News lists many public job pages, and their headlines name the role, the company and the city.
 Only those headlines are read: the job sites themselves are never opened, copied or signed in to.
@@ -14,12 +14,24 @@ SITES = {
     "foundit": ("foundit.in", r"(?P<role>.+?) with \d+ - \d+ Years of Experience at (?P<company>.+?) in (?P<place>.+?)(?: - foundit)?$"),
     "Shine": ("shine.com", r"(?P<role>.+) Job in (?P<company>.+) at (?P<place>.+?)(?: - shine\.com)?$"),
     "Apna": ("apna.co", r"(?P<role>.+?) in (?P<company>[^,]+), (?P<place>.+?)(?: - Apna(?: Jobs)?)?$"),
+    "Cutshort": ("cutshort.io", r"(?P<company>.+?) is hiring (?P<role>.+?) job in (?P<place>.+?)(?: - Cutshort)?$"),
+    "Wellfound": ("wellfound.com", r"(?P<role>.+?) at (?P<company>.+?) • (?P<place>.+?)(?: - Wellfound)?$"),
+    "Internshala": ("internshala.com", r"(?P<role>.+?(?:Internship|Job)) in (?P<place>.+?) at (?P<company>.+?)(?: - Internshala)?$"),
 }
 LEGAL = r"(?i)[\s,.]*\b(private limited|pvt\.? ?ltd|p\.? ltd|limited|ltd|llp|llc|inc|private)\b\.?\s*$"
 OFFICE = re.compile(
-    r"(?P<company>[A-Z][\w&.'’]*(?: [A-Z][\w&.'’]*){0,3})(?: India)? (?:has |have |is )?(?:officially |just |proudly )?"
+    r"(?<!\w)(?<!of )(?<!and )(?<!& )(?P<company>[A-Z][\w&.'’]*(?: [A-Z][\w&.'’]*){0,3})(?: India)? (?:has |have |is )?(?:officially |just |proudly )?"
     r"(?:opened|opens|opening|inaugurated|inaugurates|launched|launches) (?:its|their|a|an|the|our)\b[^.!?]{0,60}?"
     r"\b(?:office|campus|GCC|global capability cent(?:re|er)|development cent(?:re|er)|innovation cent(?:re|er)|tech(?:nology)? (?:hub|cent(?:re|er)))\b")
+NAME = r"(?P<company>[A-Z][\w&.'’-]*(?: (?:&|of|[A-Z0-9][\w&.'’-]*)){0,4}?)"
+HR = (r"(?P<title>(?:[\w&,–-]+ ){0,4}?(?:CHRO|Chief Human Resources? Officer|Chief People(?: (?:and|&) Culture)? Officer|Head(?: of|-| -| –)? ?(?:HR|Human Resources|People)\b|"
+      r"HR (?:Head|Director)|(?:President|VP|Director)(?: of| ?[-–,])? ?(?:HR|Human Resources|People)\b))[^.!?]{0,40}?")
+END = r"(?=[,.!?;(#]|\s+(?:effective|with|as|where|and|in|on|from|bringing|marking|after|she|he)\b|\s*$|\s+An? |\s+[A-Z][a-z]+ (?:brings|will|has|is)\b)"
+# 'X appointed as CHRO at Acme', 'X has joined Acme as Head of HR', 'Acme appoints X as CHRO'
+HR_MOVES = [re.compile(p) for p in (
+    r"(?:[Aa]ppointed|promoted|elevated|appointment|role)(?:[^.!?]{0,40}? (?:as|to|of))? (?:the |its |our |new |Global )*" + HR + r" (?:at|for) (?:the )?" + NAME + END,
+    r"(?:has joined|joining|joins) " + NAME + r" as (?:the |its |our |new )*" + HR,
+    r"(?:^|[.!:|] )" + NAME + r" (?:has |have )?(?:appoints|appointed|names|named|elevates|elevated|welcomes|promotes) [^.!?]{3,60}? as (?:the |its |our |new )*" + HR)]
 
 
 def parse(site, headline):
@@ -50,7 +62,10 @@ def find(cfg, now, fetch, pause=1):
         return [], 0, []
     jobs = [(s, f"site:{SITES[s][0]} {j['search']} {c}", j["days"]) for s in j["sites"] for c in j["cities"]]
     jobs += [(s, f'site:{SITES[s][0]} "walk-in" {cfg["market"]["place"]}', j["days"]) for s in j["sites"]]
-    jobs += [("post", f"site:linkedin.com {j['office_search']} {c}", j["office_days"]) for c in j["cities"]]
+    jobs += [("office", f"site:{s} {j['office_search']} {c}", j["office_days"]) for s in ("linkedin.com", "x.com") for c in j["cities"]]
+    # Sites with fewer useful results get one search for the whole region.
+    jobs += [(s, f"site:{SITES[s][0]} {j['search']} {cfg['market']['place']}", j["days"]) for s in j["small_sites"]]
+    jobs += [("leader", f"site:linkedin.com {j['leader_search']} {c}", j["leader_days"]) for c in j["cities"]]
 
     def read(job):
         try:
@@ -60,7 +75,7 @@ def find(cfg, now, fetch, pause=1):
         finally:
             time.sleep(pause)
 
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(3) as pool:
         results = list(pool.map(read, jobs))
     errors = [e for *_, e in results if e]
     found, rows = {}, []
@@ -69,8 +84,8 @@ def find(cfg, now, fetch, pause=1):
             age = (now - i["date"]).total_seconds() / 86400
             if not 0 <= age <= days or not i["url"].startswith("https://"):
                 continue
-            if site == "post":
-                row = office(i, age, days, cfg)
+            if site in POSTS:
+                row = POSTS[site](i, age, days, cfg)
                 rows += [row] if row else []
                 continue
             parts = parse(site, i["title"])
@@ -81,9 +96,9 @@ def find(cfg, now, fetch, pause=1):
             if near:
                 key = re.sub(r"[^\w]", "", name.lower())
                 found.setdefault(key, []).append({"role": role, "company": name, "place": near, "site": site, "age": age, "item": i})
-    rows += [r for r in (company_row(ads, cfg) for ads in found.values()) if r]
-    rows.sort(key=lambda r: (r["score"], r["date"]), reverse=True)
-    return rows[: j["keep"]], len(jobs) - len(errors), errors
+    hiring = [r for r in (company_row(ads, cfg) for ads in found.values()) if r]
+    hiring.sort(key=lambda r: (r["score"], r["date"]), reverse=True)
+    return signals.merge(rows) + hiring[: j["keep"]], len(jobs) - len(errors), errors
 
 
 def usable(name, j):
@@ -117,15 +132,44 @@ def company_row(ads, cfg):
 
 
 def office(item, age, days, cfg):
-    """A public LinkedIn post saying that a company opened an office in the region."""
+    """A public post saying that a company opened an office in the region."""
     import signals
     m = OFFICE.search(item["title"])
-    # The place must be in the same sentence: many posts list several cities.
-    near = m and next((w for w in cfg["market"]["inside"] if signals.has(w, re.split(r"[.!?](?:\s|$)", item["title"][m.start():])[0])), None)
+    # The place must follow closely in the same sentence: many posts list several cities.
+    near = m and next((w for w in cfg["market"]["inside"] if signals.has(w, re.split(r"[.!?](?:\s|$)", item["title"][m.start():m.end() + 60])[0])), None)
     name = m and m["company"].strip()
     if not near or re.split(r"\W", name.lower())[0] in {"we", "i", "today", "this", "the", "our", "india", "who", "it", "global", "chief", "minister"}:
         return None
     s = cfg["score"]
     return {"score": min(100, 60 + round(20 * (1 - age / days)) + s["region_points"]), "signal": "New office", "people": 0,
-            "company": name, "title": item["title"][:200], "why": f"New office in {near}, posted on LinkedIn",
+            "company": name, "title": item["title"][:200], "why": f"New office in {near}, posted on {post_site(item)}",
+            "source": post_site(item), "date": item["date"].isoformat(), "url": item["url"]}
+
+
+def leader(item, age, days, cfg):
+    """A public LinkedIn post saying that a company in the region has a new head of HR."""
+    import signals
+    text, m = item["title"], cfg["market"]
+    move = next((x for p in HR_MOVES if (x := p.search(text))), None)
+    near = next((w for w in m["inside"] if signals.has(w, text)), None)
+    if not move:
+        return None
+    # The search asked for our cities, but posts about other places turn up too. Without a city in the text,
+    # it must at least look Indian and name no other place.
+    here = signals.has("India", text) or re.search(r"\b(Limited|Ltd|Pvt)\b", text)
+    if not near and (not here or any(signals.has(w, text) for w in m["outside"])):
+        return None
+    name = re.sub(LEGAL, "", re.sub(r" India$", "", move["company"].strip(" .,"))).strip(" .,-")
+    if not usable(name, cfg["jobsites"]) or name.split()[0].lower() in {"head", "chief", "the", "our", "india", "global", "congratulations", "hr"}:
+        return None
+    return {"score": min(100, 60 + round(20 * (1 - age / days)) + bool(near) * cfg["score"]["region_points"]), "signal": "New HR leader",
+            "people": 0, "company": name, "title": text[:200],
+            "why": "New HR leader" + (f" in {near}" if near else " (check which city)") + f", {age:.0f} days ago, posted on LinkedIn",
             "source": "LinkedIn", "date": item["date"].isoformat(), "url": item["url"]}
+
+
+def post_site(item):
+    return "X" if item["source"].lower() in {"x", "x.com", "twitter"} or item["title"].endswith(" / X") else "LinkedIn"
+
+
+POSTS = {"office": office, "leader": leader}
