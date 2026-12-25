@@ -25,7 +25,7 @@ export function rate(r, {named = false, contact = false, earlier = false, now = 
   add(c.people >= 25 ? 20 : c.people >= 10 ? 10 : 0, `${c.people.toLocaleString("en-IN")} openings or people in the news`);
   add(c.area >= 5e4 || c.beds >= 100 || c.rooms >= 100 || c.homes >= 100 || c.students >= 500 || c.crore >= 100 ? 10 : 0, "a large place or project");
   add(signals.length > 1 || earlier ? 10 : 0, "more than one kind of news"); add(r.early ? 10 : 0, "not open yet, so there is time");
-  add(named ? 10 : contact ? 5 : 0, named ? "a named contact is known" : "a phone or email is known");
+  add(named ? 10 : contact ? 5 : 0, named ? "a named HR or admin contact is known" : "a phone, email or name is known");
   if (score > 100) { score = 100; why.push("100 is the most") }
   // Old news is no longer a reason to call.
   if (days > EXPIRES && best !== "Added by the team" && score >= WARM) { score = WARM - 1; why.push("the news is older than 60 days") }

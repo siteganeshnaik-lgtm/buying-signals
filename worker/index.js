@@ -187,7 +187,7 @@ export class Store extends DurableObject {
   // ---- What the app shows
   row(l, earlier = this.all("SELECT count(*) n FROM history WHERE id = ?", l.id)[0].n > 1) {
     const own = this.own(l.id), r = JSON.parse(l.data), sheet = withOwn(JSON.parse(l.sheet || "{}"), own), [f] = this.all("SELECT data FROM found WHERE id = ?", l.id);
-    const found = f ? JSON.parse(f.data) : null, rating = rate(r, {named: !!own.name || !!found?.people?.length, contact: !!(sheet.phone || sheet.email || found?.emails?.length || found?.phones?.length), earlier});
+    const found = f ? JSON.parse(f.data) : null, rating = rate(r, {named: !!own.name || !!found?.people?.some(p => important(p.role) < 2), contact: !!(found?.people?.length || sheet.phone || sheet.email || found?.emails?.length || found?.phones?.length), earlier});
     return {...r, sheet, own, found, base: r.score || 0, score: rating.score, grade: rating.grade, points: rating.why, priority: LETTER[rating.grade], offer: estimate(r, this.get("kit")), id: l.id, status: l.status, follow: l.follow, first: l.first};
   }
   /** What the team typed about a company: contact, owner, order value, stock held and notes. It wins over the sheet. */
