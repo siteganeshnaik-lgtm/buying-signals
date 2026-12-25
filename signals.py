@@ -317,6 +317,11 @@ def merge(rows):
     return kept
 
 
+def news(r):
+    """The source of one signal, so that a company with several shows a link for each."""
+    return {k: r.get(k, "") for k in ("signal", "title", "url", "source", "date")}
+
+
 def by_company(rows, cfg):
     """One row per company. Several different signals at once make a stronger lead."""
     out = []
@@ -328,12 +333,13 @@ def by_company(rows, cfg):
         if first:
             first["score"] = min(100, first["score"] + 10)
             first["signals"].append(r["signal"])
+            first["news"].append(news(r))
             first["people"] = max(first.get("people", 0), r.get("people", 0))
             first["places"] = list(dict.fromkeys(first["places"] + (r.get("places") or places(r["title"] + " " + r["why"], cfg["market"]))))
             first["early"] = first["early"] or r.get("early", False)
             first["why"] += ". Also: " + r["why"]
         else:
-            out.append(r | {"signals": [r["signal"]], "early": r.get("early", False),
+            out.append(r | {"signals": [r["signal"]], "news": [news(r)], "early": r.get("early", False),
                             "places": r.get("places") or places(r["title"] + " " + r["why"], cfg["market"])})
     s = cfg["score"]
     roles = {x["name"]: x.get("contact_role") for x in cfg["signal"]}
@@ -357,7 +363,7 @@ def send_to_sheet(rows, url):
     if not url.startswith("https://script.google.com/macros/s/"):
         return "the SHEET_WEBHOOK secret is not a Google Apps Script web app address", {}
     # The first version of the sheet's script picked an opening line by "signal" and knew a new factory as a new office.
-    body = json.dumps({"rows": [r | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in rows if r["company"]][:500]}).encode()
+    body = json.dumps({"rows": [{k: v for k, v in r.items() if k != "news"} | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in rows if r["company"]][:500]}).encode()
     try:
         req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=120) as r:
@@ -387,6 +393,7 @@ def add_sheet(rows, answer):
 def write_csv(rows, path):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
+        rows = [{k: v for k, v in r.items() if k != "news"} for r in rows]
         w.writerow(rows[0] if rows else [])
         # A leading ' stops spreadsheets running a stranger's headline as a formula.
         w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in (", ".join(v) if isinstance(v, list) else v for v in r.values())] for r in rows])

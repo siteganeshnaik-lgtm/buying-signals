@@ -13,7 +13,7 @@ const DATES = [
 
 /** The order of the list: the signal's own score, then what this team's results and the company's history add. */
 function smart(r) {
-  const why = [`signal score ${r.score}`]; let points = r.score || 0;
+  const why = [...(r.points || [])]; let points = (r.score || 0) + (r.base || 0) / 1000;   // the news score only decides between equals
   const give = (p, text) => { if (p) { points += p; why.push(`${p > 0 ? "+" : "−"}${Math.abs(p)} ${text}`) } };
   if (pipeline) {
     const all = Object.values(pipeline.sectors || {}), tried = all.reduce((n, s) => n + s.tried, 0), usual = tried ? all.reduce((n, s) => n + s.good, 0) / tried : 0;
@@ -23,8 +23,6 @@ function smart(r) {
     const best = r.signals.map(x => [learn(pipeline.signals?.[x], 8), x]).sort((a, b) => Math.abs(b[0]) - Math.abs(a[0]))[0];
     if (best) give(best[0], `from your results with "${title(best[1]).toLowerCase()}" news`);
   }
-  give(Math.min(10, 5 * earlier(r).length), "for earlier news about them");
-  if (r.sheet?.phone || r.sheet?.email) give(5, "because you have a contact");
   return {points, why};
 }
 const strongest = rows => rows.map(r => [smart(r).points, r]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
@@ -36,6 +34,12 @@ function advice(r) {
   if (!r.signals.length) return "";
   const when = r.early ? "Contact now, before it opens" : TIMING[r.signals[0]] || (/^New /.test(r.signals[0]) ? "Contact this week, while the opening is fresh" : "");
   return [when, r.ask && "Ask for the " + r.ask].filter(Boolean).join(". ") + ".";
+}
+
+/** What to offer and how large the order may be, where the news gives a number. */
+function offerLine(r) {
+  const o = r.offer; if (!o || !r.signals.length || ["Won", "Lost", "Skipped"].includes(marks[id(r)])) return "";
+  return `Offer: ${o.gift.toLowerCase()}.` + (o.count ? ` About ${o.count.toLocaleString("en-IN")} kits, from ${o.basis}.` : "") + (o.max && !r.own?.value ? ` Around ${rupees(o.min)} to ${rupees(o.max)}.` : "");
 }
 
 function writer(r) {
@@ -81,7 +85,9 @@ function drawToday() {
   if (data.goal) { const g = el("div", "card goal", ""), m = el("meter", "", ""); m.max = data.goal.clients; m.value = big; m.ariaLabel = "Goal"; g.append(el("b", "", `${big} of ${many(data.goal.clients, "client", "clients")} won`), m, el("span", "soft", [data.goal.value && `Counts orders of ${rupees(data.goal.value)} or more`, talks && `${rupees(talks)} in talks`].filter(Boolean).join(" · "))); $("tdGoal").replaceChildren(g) } else $("tdGoal").replaceChildren();
   const tile = (n, text, act, alert) => { const b = button("", act); b.append(el("b", "", n), text); if (alert && n) b.className = "alert"; return b };
   const see = st => () => { only = null; for (const i of ["q", "sector", "place", "own"]) $(i).value = ""; $("st").value = st; cat = "all"; limit = 15; draw(); show("signals") }, having = (...s) => data.rows.filter(r => s.includes(marks[id(r)])).length;
+  const newest = open.filter(r => fresh.has(r) && Date.now() - r.first < 864e5);
   $("tdStats").replaceChildren(tile(open.length, "not contacted yet", see("open")), met.length && !due.length ? tile(met.length, "people to follow up", () => show("report"), true) : tile(due.length, "follow-ups due", showDue, true), tile(having(...ACTIVE), "in progress", see("active")), tile(having("Won"), "won", see("closed")));
+  if (newest.length) $("tdStats").after($("tdNew")), $("tdNew").firstChild.textContent = `${many(newest.length, "new company", "new companies")} since yesterday, ${newest.filter(r => r.grade === "Hot").length} hot.`, $("tdNew").lastChild.onclick = () => focusOn("New since yesterday", newest); $("tdNew").hidden = !newest.length;
   if (met.length && due.length) $("tdStats").children[1].append(` (and ${many(met.length, "person", "people")} in Report)`);
   if (due.length + met.length) $("tabToday").dataset.n = due.length + met.length; else delete $("tabToday").dataset.n;
 

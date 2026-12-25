@@ -64,6 +64,25 @@ function drawPanel() {
   glForm.onsubmit = e => { e.preventDefault(); const v = amount(gv.value); if (Number.isNaN(v)) return say("Type the order value like 10L or 1000000.", true); act("/goal", {clients: +gn.value || 0, value: v || 0}, "Goal saved. It now shows on Today.").then(ok => { if (ok) { data.goal = ok.goal; drawToday() } }) };
   part("Your goal", el("p", "soft", "Shown on the Today page, so the team sees how close you are."), glForm);
 
+  // Order estimate
+  const kForm = el("form", "bar", ""), [k1Box, k1] = field("Lowest usual price of one kit (₹)", "input", s.kit?.min || "", () => {}), [k2Box, k2] = field("Highest usual price of one kit (₹)", "input", s.kit?.max || "", () => {}); k1.type = k2.type = "number"; k1.min = k2.min = 0; kForm.append(k1Box, k2Box, el("button", "main", "Save"));
+  kForm.onsubmit = e => { e.preventDefault(); act("/kit", {min: +k1.value || 0, max: +k2.value || 0}, "Saved. Leads with a number of people in the news now show an order range.").then(async ok => { if (ok) { await load().catch(() => {}); draw() } }) };
+  part("Order estimate", el("p", "soft", "Used to show a rough order value on a lead, such as 200 kits, ₹2 lakh to ₹4 lakh. Everyone who signs in can see that estimate."), kForm);
+
+  // Morning report
+  const tgForm = el("form", "bar", ""), [tgBox, tg] = field("Bot token from BotFather", "input", "", () => {}); tg.type = "password"; tg.required = true; tg.autocomplete = "off"; tgForm.append(tgBox, el("button", "main", "Connect"));
+  tgForm.onsubmit = e => { e.preventDefault(); say("Connecting to Telegram…"); act("/report", {token: tg.value.trim()}, "Connected. Telegram should show a message now.") };
+  const tgOn = el("div", "acts", ""), steps = el("ol", "soft", ""); steps.append(...["In Telegram, search for BotFather, send /newbot and follow its two questions.", "Open the new bot, or add it to your team's group, and send it any message.", "Copy the token BotFather gave you and paste it here."].map(t => el("li", "", t)));
+  tgOn.append(button("Send today's report now", () => act("/report", {test: true}, "Sent.")), button("Switch off", sure("Stop the morning report?", () => act("/report", {off: true}, "The morning report is off."))));
+  part("Morning report on Telegram", el("p", "soft", s.report ? `Sent every morning at 8 to ${s.report.to}. It lists the best new leads and today's follow-ups, without phone numbers or emails.` : "Free. Every morning at 8 it sends the best new leads and today's follow-ups, and tells you if the news updates stop."), ...(s.report ? [tgOn] : [steps, tgForm]));
+
+  // Do not contact
+  const dnForm = el("form", "bar", ""), [dnBox, dn] = field("Email, phone number or web domain", "input", "", () => {}); dn.required = true; dn.autocomplete = "off"; dnForm.append(dnBox, el("button", "main", "Add to the list"), button("Take off the list", () => dn.value.trim() ? act("/unblock", {value: dn.value}, "Taken off the list.") : say("Type what to take off the list.", true)));
+  dnForm.onsubmit = e => { e.preventDefault(); if (confirm(`Delete everything about "${dn.value.trim()}" and never show it again?`)) act("/block", {value: dn.value}, "Deleted, and it will not come back.").then(async ok => { if (ok) { places = null; await load().catch(() => {}); draw(); drawReport(); sync() } }) };
+  part("Do not contact", el("p", "soft", "When someone asks you to stop, add them here. Their details are deleted from this app and cannot be saved again. Delete them in your Google Sheet and GiftFlow yourself."),
+    listOf([...s.stopped.companies, ...s.stopped.domains].map(x => [x, [], [button("Take off the list", () => act("/unblock", {value: x}, `${x} is off the list. It returns when it is next in the news.`))]]), "No companies or domains yet."), el("p", "soft", `${s.blocked} hidden details of people are on the list. The app keeps only a fingerprint of them, so it cannot show them.`), dnForm);
+  part("Where contacts come from", el("p", "soft", "The app reads only the public pages of a company's own website, and only where that website allows it. It keeps the page and date for each contact and checks again after 90 days. It never opens LinkedIn, never guesses an email address and never sends a message by itself. Names, phone numbers and emails are not given to the AI. Start with a call or a personal email, and stop when someone asks."));
+
   // GiftFlow
   const gfForm = el("form", "bar", ""), [gfBox, gf] = field("Lead address from GiftFlow", "input", "", () => {}); gf.type = "url"; gf.required = true; gf.autocomplete = "off"; gfForm.append(gfBox, el("button", "main", "Connect"));
   gfForm.onsubmit = e => { e.preventDefault(); act("/giftflow", {url: gf.value}, "GiftFlow is connected. Open Leads to send a company.").then(async ok => { if (ok) { await load().catch(() => {}); draw(); drawReport(); drawEvents() } }) };

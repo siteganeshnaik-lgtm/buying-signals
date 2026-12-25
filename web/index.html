@@ -74,7 +74,7 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
 .ticks{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem}.ticks label{display:flex;gap:.5rem;align-items:center;min-height:42px}.ticks input{min-height:0;width:1.15rem;height:1.15rem;accent-color:var(--accent)}
 .note{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;margin:.75rem 0;padding:.4rem .4rem .4rem 1rem;border:1px solid var(--accent);border-radius:12px;min-height:44px;background:var(--card)}.note span{flex:1 1 auto}
 #said{position:fixed;z-index:5;left:50%;bottom:1.25rem;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 2rem);margin:0;background:var(--ink);color:var(--bg);border:0;flex-wrap:nowrap;box-shadow:0 8px 28px rgb(0 0 0/.25);padding-right:1rem}#said:has(button:not([hidden])){padding-right:.4rem}#said button{background:none;border-color:currentColor;min-height:36px;padding:.2rem .8rem}
-.foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline;color:var(--soft)}#more{display:block;margin:1rem auto 0}#none,#tdNone,#evNone{padding:2rem 1rem;text-align:center;color:var(--soft);border:1px dashed var(--line);border-radius:14px}
+.foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline;color:var(--soft)}#more,#plMore{display:block;margin:1rem auto 0}#more[hidden],#plMore[hidden]{display:none}ol{margin:.5rem 0;padding-left:1.4rem}#settings ol li{display:list-item;border:0;padding:.2rem 0}.pub{display:flex;flex-wrap:wrap;gap:.25rem .75rem;align-items:center}.pub button{min-height:34px;padding:.1rem .7rem}.head .acts{margin:0}.pill.Hot{background:var(--hot);color:var(--bg);border-color:transparent;font-weight:650}.pill.Warm{background:var(--tint);color:var(--accent);border-color:transparent;font-weight:600}#none,#tdNone,#evNone,#plNone{padding:2rem 1rem;text-align:center;color:var(--soft);border:1px dashed var(--line);border-radius:14px}
 
 @media(min-width:76rem){.filters{flex-wrap:nowrap}}
 @media(max-width:64rem){.two{grid-template-columns:minmax(0,1fr)}.side{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:0 1rem;align-items:start}}
@@ -103,6 +103,7 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
   <section id="today" hidden>
   <div class="head"><div><h1>Today</h1><p class="soft" id="tdMeta"></p></div><label class="field" id="meBox">You are<select id="me"></select></label></div>
   <div class="stats" id="tdStats"></div>
+  <p class="note" id="tdNew" hidden><span></span><button>Show them</button></p>
   <div id="tdGoal"></div>
   <form class="bar" id="askForm"><label class="field">Ask about your leads<input id="askQ" maxlength="500" required autocomplete="off" placeholder="Type a question"></label><button class="main">Ask</button></form>
   <div class="cats try" id="askTry"></div>
@@ -117,7 +118,7 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
   <h2>Your reach in South India</h2><p class="soft">Counts only companies this app has found. It cannot see your competitors.</p><div id="tdReach" class="scroll"></div>
   </section>
   <section id="signals" hidden>
-  <div class="head"><div><h1>Leads</h1><p class="soft" id="meta"></p></div><button id="addLead" class="main">Add a lead</button></div>
+  <div class="head"><div><h1>Leads</h1><p class="soft" id="meta"></p></div><div class="acts"><button id="openPlaces">Schools, hospitals and offices</button><button id="addLead" class="main">Add a lead</button></div></div>
   <div id="addBox"></div>
   <p class="note" id="due" hidden><span></span><button>Show them</button></p>
   <p class="note" id="focus" hidden><span></span><button>Show all companies</button></p>
@@ -130,6 +131,15 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
   <select id="sort" aria-label="Order"><option value="best">Strongest first</option><option value="new">Newest first</option></select></div>
   <ul id="list"></ul><p id="none" hidden></p><button id="more" hidden>Show more</button>
   <p class="soft foot"><button id="re">Refresh</button><button id="csv">Download for Excel</button><a id="sheet" target="_blank" rel="noreferrer" hidden>Open your sheet</a></p>
+  </section>
+  <section id="places" hidden>
+  <div class="head"><div><h1>Places to reach</h1><p class="soft" id="plMeta" aria-live="polite"></p></div><button id="plBack">Back to Leads</button></div>
+  <div class="filters"><input id="plQ" type="search" placeholder="Search places" aria-label="Search places"><button type="button" class="more" aria-expanded="false">Filters</button>
+  <select id="plKind" aria-label="Kind"><option value="">All kinds</option></select>
+  <select id="plCity" aria-label="City"><option value="">All cities</option></select>
+  <select id="plHas" aria-label="Details"><option value="">Any detail</option><option value="phone">Has a phone</option><option value="email">Has an email</option><option value="site">Has a website</option></select></div>
+  <ul id="plList" hidden></ul><p id="plNone" hidden>No places match these filters.</p><button id="plMore" hidden>Show more</button>
+  <p class="soft" id="plSource"><span>Data © </span><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a></p>
   </section>
   <section id="events" hidden>
   <div class="head"><div><h1>Events</h1><p class="soft" id="evMeta" aria-live="polite"></p></div><button id="evCsv">Download for Excel</button></div>
@@ -163,5 +173,6 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
 <script src="app.js"></script>
 <script src="team.js"></script>
 <script src="today.js"></script>
+<script src="find.js"></script>
 <script src="settings.js"></script>
 </html>

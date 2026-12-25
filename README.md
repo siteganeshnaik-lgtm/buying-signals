@@ -28,7 +28,11 @@ Settings creates keys and connections, and shows examples.
 
 ## Today, ranking and the AI helper
 - **Today** (`web/today.js`) lists whom to contact now, gifting dates with the day to start, how far the team has come with each type of organisation, and the biggest gaps. Festival dates are typed in up to New Year 2028, so extend `DATES` during 2027.
-- **Ranking** starts from the signal's score. It adds points for earlier news, a known contact, and what the team's own results show after five tries. "Why this rank" lists the points.
+- **Score:** one number from 0 to 100 with its reasons, worked out in `worker/insight.js`: the kind of news, how fresh it is, the number of openings, size, time before opening, and a known contact. Hot is 70 or more, Warm 45 or more, and the rest is Watch. News older than 60 days never counts as Hot or Warm. The order of the list also learns from the team's own results after five tries. The score in the Google Sheet is the older news score from `signals.py`.
+- **Public contacts:** the server reads the home, contact, team and about pages of a company's own website, follows its robots.txt, and keeps each email, phone and named person with the page and date. It looks up the strongest companies by itself, one a minute and at most 150 a day, and again after 90 days. It never opens LinkedIn, guesses an address or gives names to an AI.
+- **Do not contact:** deletes a person, a company or a web domain and keeps them out. For people only a fingerprint (SHA-256) is stored.
+- **Morning report:** at 8 in India to a Telegram bot that the admin connects in Settings, with a warning when no update has arrived for 6 hours.
+- **Places** (`places.py`, once a month): schools, colleges, hospitals and offices that publish a phone, website or email. Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the Open Database Licence, which also covers `web/places.json`.
 - **AI helper:** writes messages and answers questions with Cloudflare's own AI models on the free daily allowance. It gets company facts, never phone numbers, emails or notes. The description of the business is typed in Settings and is not in this repository.
 
 - **Free AI:** GPT-OSS 120B first (Gemma 4 for Indian languages), both on Cloudflare's free daily allowance. The admin can add a Groq or DeepSeek key in Settings. The AI also sorts companies of unknown type, once each.
@@ -69,6 +73,6 @@ In a public repository anyone can read `events.json`, so keep private notes out 
 
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.
-- Priority A, B or C comes from how strong and recent the signals are, not from any private information.
+- Hot, Warm and Watch come from public news and public contacts. In the API, priority A, B and C mean the same three grades.
 - Company names are read from headlines and can be wrong. Check before you contact anyone.
 - GitHub pauses scheduled runs after 60 days with no change to a public repository. Re-enable it in the Actions tab.

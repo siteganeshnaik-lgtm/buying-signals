@@ -180,7 +180,7 @@ function openLead(r, focus) {
 // "Did you send it?" after WhatsApp or email was opened.
 const sentAsk = r => marks[id(r)] ? null : tellAll("Did you send it?", null, {text: "Yes, mark as contacted", act: () => mark(r, "Contacted")});
 function sendButtons(r, text) {
-  const out = [], go = (label, href) => { const a = el("a", "", label); a.href = href(); a.target = "_blank"; a.rel = "noreferrer"; a.onclick = () => { a.href = href(); sentAsk(r) }; out.push(a) }, mail = (r.sheet?.email || "").match(/^[^\s@?&]+@[^\s@?&]+$/)?.[0] || "";
+  const out = [], go = (label, href) => { const a = el("a", "", label); a.href = href(); a.target = "_blank"; a.rel = "noreferrer"; a.onclick = () => { a.href = href(); sentAsk(r) }; out.push(a) }, mail = (r.sheet?.email || publicEmail(r)).match(/^[^\s@?&]+@[^\s@?&]+$/)?.[0] || "";
   go(dial(r.sheet?.phone) ? "Open in WhatsApp" : "Open in WhatsApp and choose a contact", () => `https://wa.me/${dial(r.sheet?.phone)}?text=${encodeURIComponent(text().replace(/^\s*subject\s*:.*\n+/i, ""))}`);
   go("Open in email", () => { const m = /^\s*subject\s*:\s*(.+)\n+([\s\S]*)$/i.exec(text()); return `mailto:${encodeURIComponent(mail).replace("%40", "@")}?subject=${encodeURIComponent(m ? m[1].trim() : "A gifting idea for " + r.company)}&body=${encodeURIComponent(m ? m[2] : text())}` });
   return out;
@@ -203,13 +203,15 @@ function keepForm(where, kind, r, make) {
 }
 function lead(r, where) {
   const li = el("li", "row", ""), mid = el("div", "", ""), s = el("select", "", ""), head = el("div", "name", ""), sheet = r.sheet || {}, status = marks[id(r)] || "";
-  const pill = (text, key) => head.append(el("span", "pill" + (key ? " key" : ""), text)), phone = (sheet.phone || "").replace(/[^\d+]/g, "");
+  const pill = (text, key) => head.append(el("span", "pill" + (key ? " key" : ""), text)), phone = (sheet.phone || publicPhone(r)).replace(/[^\d+]/g, ""), mail = sheet.email || publicEmail(r);
   head.append(el("span", "", r.company || "Company not clear"));
+  if (r.company && r.signals.length) head.append(el("span", "pill " + r.grade, `${r.grade} ${r.score}`));
   if (r.early) pill("Not open yet", true);
   if (fresh.has(r)) pill("New", true);
   for (const x of r.signals) if (x !== cat) pill(x);
   mid.append(head, el("p", "", [r.early ? r.why.replace(", not open yet", "") : r.why, r.size && !r.why.includes(r.size) && "Size in the news: " + r.size].filter(Boolean).join(". ") + (r.why ? "." : "")));
   if (!status && advice(r)) mid.append(el("p", "soft", advice(r)));
+  if (offerLine(r)) mid.append(el("p", "soft", offerLine(r)));
   if (ACTIVE.includes(status) || status === "Won") {
     if (r.follow && status === "Won") mid.append(el("p", r.follow <= iso(today()) ? "hot" : "soft", (r.follow <= iso(today()) ? "Ask for the next order. Due since " : "Ask for the next order on ") + short(day(r.follow)) + "."));
     else if (r.follow) mid.append(el("p", isDue(r) ? "hot" : "soft", (isDue(r) ? "Follow-up due since " : "Follow up on ") + short(day(r.follow)) + "."));
@@ -228,9 +230,9 @@ function lead(r, where) {
   const acts = el("div", "acts", ""), go = (text, href) => { const a = el("a", "btn", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } acts.append(a) };
   if (r.company) acts.append(keepForm(where, "write", r, () => writer(r)));
   if (r.company && r.id) { const e = keepForm(where, "edit", r, () => editor(r)); e.classList.add("edit"); acts.append(e) }
-  if (phone) go("Call", "tel:" + (dial(phone) ? "+" + dial(phone) : phone));
-  if (dial(phone)) go("WhatsApp", "https://wa.me/" + dial(phone));
-  if (/^[^\s@]+@[^\s@]+$/.test(sheet.email || "")) go("Email", "mailto:" + encodeURIComponent(sheet.email).replace("%40", "@"));
+  if (phone) go(sheet.phone ? "Call" : "Call their office", "tel:" + (dial(phone) ? "+" + dial(phone) : phone));
+  if (dial(sheet.phone)) go("WhatsApp", "https://wa.me/" + dial(sheet.phone));
+  if (/^[^\s@]+@[^\s@]+$/.test(mail)) go(sheet.email ? "Email" : "Email " + mail.split("@")[0] + "@", "mailto:" + encodeURIComponent(mail).replace("%40", "@"));
   if ((sheet.person || "").startsWith("https://")) go("Contact on LinkedIn", sheet.person);
   else if ((r.find_contact || "").startsWith("https://")) go("Find contact", r.find_contact);
   if (r.company) acts.append(keepForm(where, "giftflow", r, () => giftflow("lead", r.id, {name: own.name, company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")})));
@@ -246,11 +248,16 @@ function lead(r, where) {
     more.append(el("p", "", "Notes:"), box);
   }
   if (sheet.notes) more.append(el("p", "", "Note in your sheet: " + sheet.notes));
-  if (r.title) { const p = el("p", "", "Source: "); p.append(link(r.title, r.url)); more.append(p) }
+  if (r.company && r.id) {
+    // Drawn anew each time, unless someone is typing a website in it.
+    const key = [where, "find", id(r)].join("|"), old = working.get(key), typed = old?.querySelector("input"); if (!typed || typed.value === typed.defaultValue) working.set(key, finder(r)); more.append(working.get(key));
+  }
+  for (const n of r.news?.length ? r.news : r.title ? [r] : []) { const p = el("p", "", n.signal ? title(n.signal) + ": " : "Source: "); p.append(link(n.title, n.url), [n.source, n.date && short(new Date(n.date))].filter(Boolean).map(t => ", " + t).join("")); more.append(p) }
   const past = earlier(r);
   if (past.length) more.append(el("p", "", "Earlier: " + past.slice(0, 3).map(h => `${title(h.signal).toLowerCase()} in ${new Date(h.at).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}`).join(", ") + "."));
   more.append(el("p", "", [r.sector, (r.places || []).slice(0, 4).join(", "), r.date && short(new Date(r.date)), r.source].filter(Boolean).join(" · ")));
-  if (r.company) more.append(el("p", "", `Priority ${r.priority}. Why this rank: ` + smart(r).why.join(", ") + "."));
+  if (r.company && r.signals.length) more.append(el("p", "", `Score ${r.score}, ${r.grade}: ` + smart(r).why.join(", ") + "."));
+  if (r.company && r.id) more.append(stopper(r));
   acts.append(more); mid.append(acts);
   s.ariaLabel = "Status for " + (r.company || r.title); s.dataset.s = status;
   for (const v of ["", ...STEPS]) s.add(new Option(v || "To review", v));
@@ -422,11 +429,12 @@ function drawEvents() {
   $("evSources").textContent = data.events.sources ? "Sources checked: " + data.events.sources.join(", ") + "." : "";
   $("evMeta").textContent = `${rows.length} ${$("evSt").value === "after" ? "past" : "upcoming"} ${rows.length === 1 ? "event" : "events"}. Dates last checked ${day(data.events.checked).toLocaleDateString("en-IN", {day: "numeric", month: "long", year: "numeric"})}. New events are added every 3 days.`;
 }
-const TABS = {today: "tabToday", signals: "tabSignals", events: "tabEvents", report: "tabReport", settings: "tabSettings"};
+const TABS = {today: "tabToday", signals: "tabSignals", places: "tabSignals", events: "tabEvents", report: "tabReport", settings: "tabSettings"};
 function show(tab) {
   if (!TABS[tab]) tab = "today";
   if ($(tab).hidden) { $("said").hidden = true; scrollTo(0, 0) }
-  for (const [t, b] of Object.entries(TABS)) { $(t).hidden = t !== tab; $(b).ariaPressed = String(t === tab) }
+  for (const [t, b] of Object.entries(TABS)) { $(t).hidden = t !== tab; $(b).ariaPressed = String(b === TABS[tab]) }
+  if (tab === "places") openPlaces();
   if (tab === "report") drawReport();
   if (tab === "settings") drawSettings();
   // Kept in the address, so a refresh and the back button return to the same tab.
@@ -484,7 +492,7 @@ function drawReport() {
   part(chosen.length ? "Do this week for events you marked Going" : "Do this week for the best events", todo.map(([d, e, t]) => [`${+d === +today() ? "Now" : short(d)}: ${e.name}`, t + ".", e.contact && "Contact: " + e.contact]));
   part("Best events to attend", top.map(e => { const r = rate(e); return [`${e.name} · score ${r.points}`, [when(e), e.city, e.venue].filter(Boolean).join(" · "), "Who will be there: " + e.who + ".", (e.official ? "" : "Confirm the date first. ") + "Why: " + r.why.join(", ") + "."] }));
   part("Trips that cover several events", trips(list).map(g => [`${g[0].city}, ${short(day(g[0].start))} to ${short(day(g.map(e => e.end).sort().at(-1)))}: ${g.length} events`, byScore(g).slice(0, 5).map(e => `${e.name} (${when(e)})`).join("; ") + "."]));
-  part("Companies to contact first", toContact().slice(0, 10).map(r => [`${r.company} · priority ${r.priority}`, r.signals.join(" + ") + ". " + r.title]));
+  part("Companies to contact first", toContact().slice(0, 10).map(r => [`${r.company} · ${r.grade} ${r.score}`, r.signals.join(" + ") + ". " + r.title]));
   const cities = new Map(); for (const e of list) cities.set(e.city, (cities.get(e.city) || 0) + 1);
   part("Events by city", [...cities].sort((a, b) => b[1] - a[1]).map(([c, n]) => [`${c}: ${n}`]));
   part("Just spotted in the news, not checked yet", (data.events.news || []).filter(n => !$("rpCity").value || n.city === $("rpCity").value).slice(0, 10).map(n => [n.title, [n.city, n.start && when(n), n.source].filter(Boolean).join(" · ")]));
@@ -565,11 +573,11 @@ function save(name, text, type) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type}));
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const LEAD_COLS = ["priority", "score", "company", "sector", "size", "ask", "signals", "why", "title", "source", "date", "url", "find_contact"];
+const LEAD_COLS = ["grade", "score", "company", "sector", "size", "ask", "signals", "why", "title", "source", "date", "url", "find_contact"];
 const EVENT_COLS = ["name", "score", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url", "status", "owner", "follow", "result", "notes"];
 const eventRows = list => list.map(e => ({...e, score: rate(e).points, status: evMarks[e.name] || "To decide", owner: planOf(e).owner, follow: planOf(e).follow, result: planOf(e).result, notes: planOf(e).note}));
-const LEAD_FILE = ["company", "status", "follow_up", "contact_name", "job_title", "owner", "order_value", "kits_held", "team_notes", "message", "phone", "email", "places", ...LEAD_COLS.filter(c => c !== "company")];
-const leadRows = list => list.map(r => ({...r, status: marks[id(r)] || "To review", follow_up: r.follow, contact_name: r.own?.name, job_title: r.own?.role, owner: r.own?.owner, order_value: r.own?.value, kits_held: r.own?.stock, team_notes: (r.own?.notes || []).map(n => `${iso(new Date(n.at))} ${n.by || ""}: ${n.text}`).join(" | "), message: r.sheet?.line, phone: r.sheet?.phone, email: r.sheet?.email, signals: r.signals.join(", "), places: (r.places || []).join(", ")}));
+const LEAD_FILE = ["company", "status", "follow_up", "contact_name", "job_title", "owner", "order_value", "kits_held", "team_notes", "message", "phone", "email", "website", "public_people", "public_phones", "public_emails", "places", ...LEAD_COLS.filter(c => c !== "company")];
+const leadRows = list => list.map(r => ({...r, status: marks[id(r)] || "To review", follow_up: r.follow, contact_name: r.own?.name, job_title: r.own?.role, owner: r.own?.owner, order_value: r.own?.value, kits_held: r.own?.stock, team_notes: (r.own?.notes || []).map(n => `${iso(new Date(n.at))} ${n.by || ""}: ${n.text}`).join(" | "), message: r.sheet?.line, phone: r.sheet?.phone, email: r.sheet?.email, website: r.found?.site, public_phones: r.found?.phones?.map(x => x.value).join(", "), public_emails: r.found?.emails?.map(x => x.value).join(", "), public_people: r.found?.people?.map(x => `${x.name}, ${x.role}`).join("; "), signals: r.signals.join(", "), places: (r.places || []).join(", ")}));
 $("csv").onclick = () => download("buying-signals.csv", LEAD_FILE, leadRows(shown()));
 $("evCsv").onclick = () => download("south-india-events.csv", EVENT_COLS, eventRows(shownEvents()));
 $("rpEvents").onclick = () => download("events-report.csv", EVENT_COLS, eventRows(byScore(inReport())));
@@ -583,7 +591,7 @@ addEventListener("keydown", e => { const m = document.querySelector(".menu"); if
 function addForm(start = {}) {
   const form = el("form", "card grid", ""), said = el("p", "wide", ""), [cBox, company] = field("Company", "input", start.company, () => {}), [cityBox, city] = field("City", "input", start.city, () => {});
   company.required = true; company.maxLength = 100; city.maxLength = 60; form.append(cBox, cityBox);
-  const [sBox, sector] = field("Type", "select", "Other companies", () => {}, [...new Set(["Technology", HEALTH, LEARN, HOMES, WORKS, SHOPS, STAY, "Banks and finance", "Other companies"])].map(s => [s, s])); form.append(sBox);
+  const [sBox, sector] = field("Type", "select", start.sector || "Other companies", () => {}, [...new Set(["Technology", HEALTH, LEARN, HOMES, WORKS, SHOPS, STAY, "Banks and finance", "Other companies"])].map(s => [s, s])); form.append(sBox);
   const [fBox, source] = field("How you found them", "input", start.source, () => {}); source.maxLength = 200; form.append(fBox);
   const at = contactFields(form, start, []), [nBox, note] = field("Note", "textarea", start.note, () => {}); note.maxLength = 1000; nBox.classList.add("wide"); form.append(nBox);
   const acts = el("div", "acts wide", ""), go = el("button", "main", "Save lead"); said.setAttribute("role", "status"); acts.append(go, button("Cancel", () => $("addBox").replaceChildren()), said); form.append(acts);

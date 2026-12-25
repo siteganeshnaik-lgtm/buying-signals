@@ -2,6 +2,7 @@
 // Everything is stored in one Durable Object in the owner's Cloudflare account. The page itself is the static files in web/.
 import { DurableObject } from "cloudflare:workers";
 import { openapi } from "./openapi.js";
+import { rate, estimate, base, pageTitle, usefulLinks, readContacts, readPeople, allowed, important } from "./insight.js";
 
 export default {
   async fetch(request, env) {
@@ -54,6 +55,8 @@ const withOwn = (sheet, own) => ({...sheet, phone: own.phone || sheet.phone, ema
 // A phone number may start with a plus sign. Anything else that a spreadsheet could run as a formula gets a ' in front.
 const cellText = v => { const s = Array.isArray(v) ? v.join(", ") : String(v ?? ""); return '"' + (/^\+?[\d\s()-]+$/.test(s) ? s : s.replace(/^[=+\-@\t\r]/, "'$&")).replace(/"/g, '""') + '"' };
 
+const BLOCKED = "This is on the do-not-contact list, so it cannot be saved or sent. The admin can change the list in Settings.";
+const LETTER = {Hot: "A", Warm: "B", Watch: "C"};
 class Refused extends Error { constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra } }
 
 export class Store extends DurableObject {
@@ -71,6 +74,8 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, what TEXT);
       CREATE TABLE IF NOT EXISTS handed(kind TEXT, id TEXT, at INTEGER, PRIMARY KEY(kind, id));
       CREATE TABLE IF NOT EXISTS history(id TEXT, signal TEXT, at INTEGER, title TEXT, PRIMARY KEY(id, signal));
+      CREATE TABLE IF NOT EXISTS found(id TEXT PRIMARY KEY, data TEXT, at INTEGER, auto INTEGER);
+      CREATE TABLE IF NOT EXISTS blocked(hash TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS guess(id TEXT PRIMARY KEY, sector TEXT);
       CREATE TABLE IF NOT EXISTS own(id TEXT PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS dates(id TEXT PRIMARY KEY, follow TEXT, sheet TEXT);
@@ -95,9 +100,10 @@ export class Store extends DurableObject {
       const route = {
         "GET /me": () => json(this.me(me)), "POST /touch": () => json({ok: true}), "POST /logout": () => this.logout(me),
         "GET /data": () => json(this.data()), "POST /status": async () => json(await this.mark(await this.body(request))),
-        "POST /lead": async () => json(this.edit(await this.body(request))), "POST /lead/add": async () => json(await this.addLead(await this.body(request))),
+        "POST /lead": async () => json(await this.edit(await this.body(request))), "POST /lead/add": async () => json(await this.addLead(await this.body(request))),
+        "POST /find": async () => json(await this.find(await this.body(request))), "POST /block": async () => json(await this.block(await this.body(request))),
         "POST /follow": async () => json(this.followOn(await this.body(request))),
-        "POST /team": async () => json(this.team(await this.body(request))),
+        "POST /team": async () => json(await this.team(await this.body(request))),
         "POST /write": async () => json(await this.write(await this.body(request))), "POST /ask": async () => json(await this.ask(await this.body(request))),
         "POST /handover": async () => json(await this.handover(await this.body(request))),
         "POST /admin/setup": async () => this.adminSetup(me, await this.body(request)),
@@ -179,19 +185,21 @@ export class Store extends DurableObject {
   }
 
   // ---- What the app shows
-  row(l) {
-    const own = this.own(l.id);
-    return {...JSON.parse(l.data), sheet: withOwn(JSON.parse(l.sheet || "{}"), own), own, id: l.id, status: l.status, follow: l.follow, first: l.first};
+  row(l, earlier = this.all("SELECT count(*) n FROM history WHERE id = ?", l.id)[0].n > 1) {
+    const own = this.own(l.id), r = JSON.parse(l.data), sheet = withOwn(JSON.parse(l.sheet || "{}"), own), [f] = this.all("SELECT data FROM found WHERE id = ?", l.id);
+    const found = f ? JSON.parse(f.data) : null, rating = rate(r, {named: !!own.name || !!found?.people?.length, contact: !!(sheet.phone || sheet.email || found?.emails?.length || found?.phones?.length), earlier});
+    return {...r, sheet, own, found, base: r.score || 0, score: rating.score, grade: rating.grade, points: rating.why, priority: LETTER[rating.grade], offer: estimate(r, this.get("kit")), id: l.id, status: l.status, follow: l.follow, first: l.first};
   }
   /** What the team typed about a company: contact, owner, order value, stock held and notes. It wins over the sheet. */
   own(id) { const [o] = this.all("SELECT data FROM own WHERE id = ?", id); return o ? JSON.parse(o.data) : {} }
-  edit({id, set, note, by, drop}) {
+  async edit({id, set, note, by, drop}) {
     const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
     const own = this.own(l.id), now = Date.now(); own.notes ||= [];
     for (const [k, v] of Object.entries(set && typeof set === "object" ? set : {})) {
       if (Object.hasOwn(OWN_TEXT, k)) own[k] = text(v, OWN_TEXT[k]);
       else if (OWN_NUMBER.includes(k)) { if (v !== null && !(Number.isFinite(v) && v >= 0 && v <= 1e11)) throw new Refused(400, "That number is not valid."); own[k] = v === null ? null : Math.round(v) }
     }
+    if (await this.isBlocked({...own, company: JSON.parse(l.data).company})) throw new Refused(409, BLOCKED);
     if (own.linkedin && !/^https:\/\//.test(own.linkedin)) throw new Refused(400, "The LinkedIn address must start with https://.");
     if (text(note, 1000)) own.notes.unshift({at: now, by: text(by, 60), text: text(note, 1000)});
     if (drop) own.notes = own.notes.filter(n => n.at !== drop);
@@ -206,22 +214,23 @@ export class Store extends DurableObject {
     if (!l) { const w = words(company); l = this.all("SELECT * FROM leads").find(o => sameWords(w, words(JSON.parse(o.data).company))) }
     const existed = !!l, given = {}; for (const k of Object.keys(OWN_TEXT)) if (text(b[k])) given[k] = b[k];
     if (given.linkedin && !/^https:\/\//.test(text(given.linkedin))) throw new Refused(400, "The LinkedIn address must start with https://.");
+    if (await this.isBlocked({...given, company})) throw new Refused(409, BLOCKED);
     if (l) { id = l.id; if (!l.live) this.sql.exec("UPDATE leads SET live = 2 WHERE id = ?", id) }
     else {
       const from = text(b.source, 200), data = {company, title: "", url: "", source: "Added by the team", date: new Date(now).toISOString(), signals: ["Added by the team"], score: 90, priority: "A", early: false, places: text(b.city, 60) ? [text(b.city, 60)] : [], size: "",
         sector: text(b.sector, 60) || "Other companies", ask: "HR head", why: from || "Added by the team", find_contact: "https://www.linkedin.com/search/results/people/?" + new URLSearchParams({keywords: company + " HR head"})};
       this.sql.exec("INSERT INTO leads VALUES(?, ?, '{}', '', ?, '', 0, 2, ?, ?)", id, JSON.stringify(data), now, now, now);
     }
-    this.edit({id, set: given, note: b.note, by: b.by});
+    await this.edit({id, set: given, note: b.note, by: b.by});
     const [row] = this.all("SELECT * FROM leads WHERE id = ?", id); if (!existed) this.emit("lead.created", row);
     return {ok: true, existed, row: {...this.row(row), history: []}};
   }
   data() {
     const past = {}; for (const h of this.all("SELECT * FROM history ORDER BY at DESC")) (past[h.id] ||= []).push({signal: h.signal, at: h.at, title: h.title});
-    const rows = this.all("SELECT * FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own))").map(l => ({...this.row(l), history: past[l.id] || []}))
-      .sort((a, b) => b.score - a.score || (b.date || "").localeCompare(a.date || ""));
+    const rows = this.all("SELECT * FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own))").map(l => ({...this.row(l, (past[l.id] || []).length > 1), history: past[l.id] || []}))
+      .sort((a, b) => b.score - a.score || b.base - a.base || (b.date || "").localeCompare(a.date || ""));
     const sheet = this.get("sheet");
-    return {goal: this.get("goal"), market: this.market(), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false),
+    return {stopped: {...this.stopped(), marks: this.all("SELECT hash FROM blocked").map(b => b.hash)}, goal: this.get("goal"), market: this.market(), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false),
       giftflow: this.get("giftflow") ? Object.fromEntries(this.all("SELECT kind, id, at FROM handed").map(h => [h.kind + "|" + h.id, h.at])) : null};
   }
 
@@ -333,8 +342,8 @@ export class Store extends DurableObject {
   async ask({question}) {
     const q = text(question, 500); if (!q) throw new Refused(400, "Type a question first.");
     const words = q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3).map(w => w.replace(/(ies|es|s)$/, ""));
-    const rows = this.all("SELECT * FROM leads WHERE live > 0 OR status != ''").map(l => ({...JSON.parse(l.data), value: this.own(l.id).value, status: l.status || "To review", follow: l.follow})).filter(r => r.company);
-    const line = r => [r.company, r.sector, (r.places || []).join("/"), (r.signals || []).join("+"), r.size, "priority " + r.priority, r.status, r.follow && "follow up " + r.follow, r.value && "order value " + r.value + " rupees", r.why].filter(Boolean).join("; ").slice(0, 260);
+    const rows = this.all("SELECT * FROM leads WHERE live > 0 OR status != ''").map(l => this.row(l)).map(r => ({...r, value: r.own.value, status: r.status || "To review"})).filter(r => r.company);
+    const line = r => [r.company, r.sector, (r.places || []).join("/"), (r.signals || []).join("+"), r.size, r.grade, r.status, r.follow && "follow up " + r.follow, r.value && "order value " + r.value + " rupees", r.why].filter(Boolean).join("; ").slice(0, 260);
     const rank = r => words.filter(w => line(r).toLowerCase().includes(w)).length * 100 + (r.score || 0);
     const events = (this.get("events")?.events || []).filter(e => e.end >= isoDay(Date.now())).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 12).map(e => `${e.name}; ${e.city}; ${e.start} to ${e.end}; ${e.who}`);
     const total = {}; for (const m of this.market()) { const t = total[m.sector] ||= [0, 0, 0, 0]; t[0] += m.found; t[1] += m.contacted; t[2] += m.talking; t[3] += m.won }
@@ -343,6 +352,148 @@ export class Store extends DurableObject {
       + `\n\nThe ${Math.min(rows.length, 45)} companies that fit the question best, out of ${rows.length}:\n${rows.sort((a, b) => rank(b) - rank(a)).slice(0, 45).map(line).join("\n")}\n\nNext events:\n${events.join("\n")}`;
     return {ok: true, text: await this.think(system, q, 900)};
   }
+
+  // ---- Public contacts from the company's own website. Other sites are never opened, robots.txt is followed, and nothing goes to an AI service.
+  reader() {
+    const rules = new Map(), get = async url => {
+      try {
+        const r = await fetch(url, {signal: AbortSignal.timeout(9e3), headers: {"User-Agent": "Mozilla/5.0 (compatible; buying-signals/0.1)", Accept: "text/html,text/plain"}});
+        if (!r.ok || !r.url.startsWith("https://") || !/text\/(html|plain)/.test(r.headers.get("Content-Type") || "")) { await r.body?.cancel(); return {status: r.status, html: "", url: r.url} }
+        return {status: r.status, html: (await r.text()).slice(0, 6e5), url: r.url};
+      } catch { return {status: 0, html: "", url} }
+    };
+    const may = async url => {
+      const u = new URL(url); if (!rules.has(u.origin)) rules.set(u.origin, get(u.origin + "/robots.txt"));
+      const r = await rules.get(u.origin); return r.status >= 400 && r.status < 500 || r.status === 200 && allowed(r.html, u.pathname);
+    };
+    return async url => {
+      if (!await may(url)) return {html: "", url, refused: (await rules.get(new URL(url).origin)).status === 200};
+      const p = await get(url); return p.html && new URL(p.url).origin !== new URL(url).origin && !await may(p.url) ? {html: "", url, refused: true} : p;
+    };
+  }
+  async website(r, given, read, auto) {
+    const flat = s => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""), name = flat(words(r.company).join("")), tries = [];
+    if (given) tries.push(given);
+    else {
+      if (!auto) try { const said = await this.think("You know the official websites of companies in India. Answer with one domain name only, such as example.com, or the word unknown. Never guess.", `Official website of: ${r.company} (${r.sector || "company"}, ${(r.places || []).join(", ") || "India"})`, 60), d = /\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i.exec(said)?.[1]; if (d) tries.push(base(d)) } catch {}
+      if (/^[a-z0-9]{4,30}$/.test(name)) tries.push(name + ".com", name + ".in", name + ".co.in");
+    }
+    for (const host of [...new Set(tries)].slice(0, 4)) {
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || /^[\d.]+$|(^|\.)(linkedin|facebook|instagram|naukri|indeed|x|twitter|youtube)\.|workers\.dev$/.test(host)) continue;
+      let p = await read("https://" + host + "/"); if (p.refused && given) return p; if (!p.html) p = await read("https://www." + host + "/");
+      const first = flat(words(r.company)[0] || ""), title = flat(pageTitle(p.html));
+      // A site typed by a person is trusted. A guessed one must carry the company's name in its title.
+      if (p.html && (given || title.includes(name) || (first.length >= 5 && title.includes(first)))) return p;
+    }
+    return null;
+  }
+  async find({id, site, auto}) {
+    const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
+    const r = JSON.parse(l.data), given = base(text(site).replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "")), save = data => { this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, ?)", l.id, JSON.stringify(data), Date.now(), auto ? 1 : 0); this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), l.id); return {ok: true, found: data} };
+    const read = this.reader(), home = await this.website(r, given, read, auto);
+    if (home?.refused) throw new Refused(409, "That website asks not to be read by apps. Open it yourself instead.");
+    if (!home) { if (auto) this.sql.exec("INSERT OR IGNORE INTO found VALUES(?, ?, ?, 1)", l.id, JSON.stringify({site: "", emails: [], phones: [], people: [], at: Date.now()}), Date.now()); throw new Refused(404, given ? "That website could not be opened. Check the address." : "Their website could not be found. Type its address and try again.") }
+    const host = base(new URL(home.url).hostname); if (this.domainBlocked(host)) throw new Refused(409, BLOCKED);
+    const pages = [home, ...await Promise.all(usefulLinks(home.html, home.url).map(read))].filter(p => p.html), emails = new Map(), phones = new Map(), people = new Map();
+    for (const p of pages) {
+      const c = readContacts(p.html, p.url, host); for (const e of c.emails) if (!emails.has(e.value)) emails.set(e.value, e); for (const t of c.phones) if (!phones.has(t.value)) phones.set(t.value, t);
+      for (const x of readPeople(c.text, p.url)) if (!people.has(x.name)) people.set(x.name, x);
+    }
+    const order = ["HR", "Purchase and admin", "Marketing", "Named or other", "General"], list = (await this.keepAllowed([...emails.values()], e => ({email: e.value}))).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).slice(0, 12);
+    // Does the domain take mail at all? null means that the check itself did not work.
+    let mail = null; if (list.length) try { const m = await (await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(list[0].value.split("@")[1])}&type=MX`, {signal: AbortSignal.timeout(5e3), headers: {Accept: "application/dns-json"}})).json(); if (m.Status === 0 || m.Status === 3) mail = (m.Answer || []).some(a => a.type === 15) } catch {}
+    return save({site: new URL(home.url).origin, emails: list, phones: (await this.keepAllowed([...phones.values()], t => ({phone: t.value}))).slice(0, 6), people: (await this.keepAllowed([...people.values()], p => ({name: p.name, company: r.company}))).sort((a, b) => important(a.role) - important(b.role)).slice(0, 8), mail, pages: pages.length, at: Date.now()});
+  }
+  /** The next company to look up by itself: the strongest one not looked up yet, or not for 90 days. One a minute, at most 150 a day. */
+  nextFind() {
+    if (this.all("SELECT count(*) n FROM found WHERE auto = 1 AND at > ?", Date.now() - DAY)[0].n >= 150) return null;
+    return this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped' AND id NOT IN (SELECT id FROM found WHERE at > ?)", Date.now() - 90 * DAY).map(l => this.row(l)).filter(r => r.company && r.signals?.length).sort((a, b) => b.score - a.score || b.base - a.base)[0]?.id || null;
+  }
+  async findOne() {
+    const id = this.nextFind(); this.set("findAt", id ? Date.now() + MIN : 0); if (!id) return;
+    try { await this.find({id, auto: true}) } catch {}
+    // A site that refused or failed counts as looked up too, so that it is not asked again and again.
+    if (!this.all("SELECT 1 FROM found WHERE id = ? AND at > ?", id, Date.now() - DAY).length) { const [f] = this.all("SELECT data FROM found WHERE id = ?", id); this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, 1)", id, f?.data || JSON.stringify({site: "", emails: [], phones: [], people: [], at: Date.now()}), Date.now()) }
+  }
+
+  // ---- Do not contact. For people only a fingerprint is kept, so that the same details cannot come back. Companies and domains are kept by name.
+  async marksOf({name, company, email, phone, linkedin}) {
+    const digits = text(phone).replace(/\D/g, "").slice(-10), keys = [text(email) && "e:" + text(email).toLowerCase(), digits.length === 10 && "p:" + digits, text(linkedin, 300) && "l:" + text(linkedin, 300).toLowerCase().replace(/^https?:\/\/(\w+\.)?/, "").replace(/[/?#]*$/, ""), text(name) && text(company) && "n:" + text(name).toLowerCase().replace(/\s+/g, " ") + "|" + words(company).join(" ")].filter(Boolean);
+    return Promise.all(keys.map(sha));
+  }
+  stopped() { return {companies: [], domains: [], ...this.get("stopped", {})} }
+  companyBlocked(name) { const w = words(name); return w.length > 0 && this.stopped().companies.some(c => sameWords(words(c), w)) }
+  domainBlocked(host) { return !!host && this.stopped().domains.some(d => host === d || host.endsWith("." + d)) }
+  async isBlocked(person) {
+    if (this.companyBlocked(person.company) || this.domainBlocked(text(person.email).toLowerCase().split("@")[1])) return true;
+    if (!this.all("SELECT 1 FROM blocked LIMIT 1").length) return false;
+    for (const h of await this.marksOf(person)) if (this.all("SELECT 1 FROM blocked WHERE hash = ?", h).length) return true;
+    return false;
+  }
+  async keepAllowed(list, as) { const out = []; for (const x of list || []) if (!await this.isBlocked(as(x))) out.push(x); return out }
+  async block(b) {
+    const [l] = b.id ? this.all("SELECT * FROM leads WHERE id = ?", text(b.id)) : []; if (b.id && !l) throw new Refused(404, "That company is no longer in the list.");
+    const s = this.stopped(), company = l && JSON.parse(l.data).company, given = text(b.value).toLowerCase(), gone = new Set();
+    if (b.whole) { if (!company) throw new Refused(400, "Choose a company."); s.companies.push(company); gone.add(l.id) }
+    else if (given && !given.includes("@") && /^(https?:\/\/)?[a-z0-9-]+(\.[a-z0-9-]+)+\/?$/.test(given) && !/^[\d.+-]+$/.test(given)) {
+      const domain = base(given.replace(/^https?:\/\//, "").replace(/\/$/, ""));
+      if (/^(gmail|yahoo|outlook|hotmail|rediffmail|icloud|live|proton|protonmail|zoho)\./.test(domain)) throw new Refused(400, "Many people share that mail service. Type the person's whole email address.");
+      if (!s.domains.includes(domain)) s.domains.push(domain); this.set("stopped", s);
+      for (const x of this.all("SELECT * FROM leads").map(o => this.row(o))) if (x.company && (this.domainBlocked(text(x.sheet.email).toLowerCase().split("@")[1]) || (x.found?.site && this.domainBlocked(base(new URL(x.found.site).hostname))))) { gone.add(x.id); s.companies.push(x.company) }
+    } else {
+      const own = l ? this.own(l.id) : {}, sheet = l ? withOwn(JSON.parse(l.sheet || "{}"), own) : {}, person = l ? {name: own.name, company, email: sheet.email, phone: sheet.phone, linkedin: sheet.person} : given.includes("@") ? {email: given} : {phone: given}, marks = await this.marksOf(person);
+      if (!marks.length) throw new Refused(400, l ? "No person is saved for this company." : "Type a whole email address, a 10-digit phone number or a web domain.");
+      for (const h of marks) this.sql.exec("INSERT OR IGNORE INTO blocked VALUES(?, ?)", h, Date.now());
+    }
+    s.companies = [...new Set(s.companies)]; this.set("stopped", s);
+    // The sheet and any connected CRM hear "Skipped" before the company is removed here.
+    for (const id of gone) { const [x] = this.all("SELECT status FROM leads WHERE id = ?", id); if (x.status !== "Skipped") await this.mark({id, status: "Skipped"}); for (const t of ["leads", "own", "found", "history", "dates", "guess"]) this.sql.exec(`DELETE FROM ${t} WHERE id = ?`, id); this.sql.exec("DELETE FROM handed WHERE kind = 'lead' AND id = ?", id) }
+    // Delete the person everywhere the app keeps contacts.
+    for (const x of this.all("SELECT id, data, sheet FROM leads")) {
+      const name = JSON.parse(x.data).company, o = this.own(x.id), sheet = JSON.parse(x.sheet || "{}"), now = Date.now(); let touched = false;
+      if (await this.isBlocked({...o, company: name})) { for (const k of ["name", "role", "phone", "email", "linkedin"]) delete o[k]; this.sql.exec("INSERT OR REPLACE INTO own VALUES(?, ?)", x.id, JSON.stringify(o)); touched = true }
+      const clean = await this.cleanSheet(sheet); if (clean !== sheet) { this.sql.exec("UPDATE leads SET sheet = ? WHERE id = ?", JSON.stringify(clean), x.id); touched = true }
+      const [f] = this.all("SELECT data FROM found WHERE id = ?", x.id); if (f) {
+        const d = JSON.parse(f.data), after = JSON.stringify({...d, emails: await this.keepAllowed(d.emails, e => ({email: e.value})), phones: await this.keepAllowed(d.phones, e => ({phone: e.value})), people: await this.keepAllowed(d.people, e => ({name: e.name, company: name}))});
+        if (after !== f.data) { this.sql.exec("UPDATE found SET data = ? WHERE id = ?", after, x.id); touched = true }
+      }
+      if (touched) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", now, x.id);
+    }
+    for (const p of this.all("SELECT key, data FROM team WHERE kind = 'people'")) { const d = JSON.parse(p.data); if (!d.gone && await this.isBlocked(d)) this.forget(p.key, d) }
+    // Messages to a CRM that are still waiting may hold the details.
+    for (const o of this.all("SELECT id, body FROM outbox")) { const m = JSON.parse(o.body); if (m.status !== "Skipped" && await this.isBlocked({name: m.contact_name || m.name, company: m.company, email: m.email, phone: m.phone, linkedin: m.contact_linkedin})) this.sql.exec("DELETE FROM outbox WHERE id = ?", o.id) }
+    this.note(gone.size ? "A company was removed and put on the do-not-contact list" : "A contact was removed and put on the do-not-contact list"); return {ok: true, removed: gone.size};
+  }
+  async unblock(value) {
+    const v = text(value).toLowerCase(), s = this.stopped(), before = JSON.stringify(s), marks = await this.marksOf(v.includes("@") ? {email: v} : {phone: v}); let n = 0;
+    s.companies = s.companies.filter(c => c.toLowerCase() !== v); s.domains = s.domains.filter(d => d !== v); this.set("stopped", s); n += JSON.stringify(s) !== before;
+    for (const h of marks) n += this.all("DELETE FROM blocked WHERE hash = ? RETURNING hash", h).length;
+    if (!n) throw new Refused(404, "That is not on the list."); this.note("Something was taken off the do-not-contact list");
+  }
+  /** Remove a person met at an event. The empty entry tells every browser to remove it too. */
+  forget(key, d) { const at = Math.max(Date.now(), Number(d.at) + 1); this.sql.exec("INSERT OR REPLACE INTO team VALUES('people', ?, ?, ?)", key, JSON.stringify({gone: true, name: "", event: d.event, at}), at) }
+  async cleanSheet(s) {
+    const hit = (s.phone && await this.isBlocked({phone: s.phone})) || (s.email && await this.isBlocked({email: s.email})) || (s.person && await this.isBlocked({linkedin: s.person}));
+    return hit ? {...s, phone: "", email: "", person: ""} : s;
+  }
+
+  // ---- The morning report on Telegram. It holds company names and counts, never contact details.
+  reportText() {
+    const now = Date.now(), day = isoDay(now), rows = this.all("SELECT * FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped')").map(l => this.row(l)).filter(r => r.company), fresh = rows.filter(r => !r.status && r.first > now - DAY);
+    const due = rows.filter(r => ["Contacted", "Replied", "Meeting", "Quoted", "Won"].includes(r.status) && r.follow && r.follow <= day), low = rows.filter(r => r.status === "Won" && Number.isFinite(r.own.stock) && Number.isFinite(r.own.low) && r.own.stock <= r.own.low);
+    const plans = Object.fromEntries(this.all("SELECT key, data FROM team WHERE kind = 'plans'").map(p => [p.key, JSON.parse(p.data)])), events = (this.get("events")?.events || []).filter(e => plans[e.name]?.status === "Going" && e.start >= day && e.start <= isoDay(now + 7 * DAY));
+    const top = (fresh.length ? fresh : rows.filter(r => !r.status)).sort((a, b) => b.score - a.score || b.base - a.base).slice(0, 7);
+    return [`Good morning. ${fresh.length} new ${fresh.length === 1 ? "company" : "companies"} since yesterday.`, "", fresh.length ? "Best new leads:" : "Best leads nobody has contacted:", ...top.map((r, i) => `${i + 1}. ${r.company}: ${r.why.slice(0, 140)}. ${r.grade}, ${r.score}/100.`),
+      ...(due.length ? ["", `Follow up today (${due.length}): ${due.slice(0, 10).map(r => r.company).join(", ")}`] : []), ...(low.length ? ["", `Kits running low: ${low.map(r => r.company).join(", ")}`] : []), ...(events.length ? ["", `Your events this week: ${events.map(e => `${e.name}, ${e.city}`).join("; ")}`] : []),
+      ...(now - Date.parse(this.get("updated") || 0) > 6 * HOUR ? ["", "Warning: no news update has arrived for more than 6 hours."] : []), ...(this.get("failed", 0) ? ["", `${this.get("failed")} news sources did not answer in the last update.`] : []), "", this.get("report")?.origin || ""].join("\n").trim().slice(0, 4000);
+  }
+  async telegram(token, method, body) {
+    let r, a; try { r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {method: "POST", signal: AbortSignal.timeout(15e3), headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}); a = await r.json() } catch { throw new Refused(502, "Telegram could not be reached. Try again in a minute.") }
+    if (!a.ok) throw new Refused(400, r.status === 401 || r.status === 404 ? "Telegram does not know that bot token. Copy it again from BotFather." : "Telegram answered: " + text(a.description));
+    return a.result;
+  }
+  /** The next time the report is due: eight in the morning in India. */
+  nextReport(now = Date.now()) { const at = Date.parse(isoDay(now) + "T02:30:00Z"); return at > now ? at : at + DAY }
 
   /** Send one company or person to GiftFlow as a new lead. Only when someone presses the button, and once for each. */
   async handover({kind, id, again, ...b}) {
@@ -354,6 +505,7 @@ export class Store extends DurableObject {
     const digits = text(b.phone).replace(/\D/g, "").replace(/^0+/, ""), phone = digits.length === 10 ? "91" + digits : digits, name = text(b.name) || text(b.company);
     if (phone.length < 11 || phone.length > 15) throw new Refused(400, "GiftFlow needs a full phone number.");
     if (!name) throw new Refused(400, "GiftFlow needs a name.");
+    if (await this.isBlocked({name, company: b.company, email: b.email, phone})) throw new Refused(409, BLOCKED);
     const note = text(b.note, 1000);
     // Nothing here says that the person agreed to WhatsApp messages, because they have not.
     const body = {name, phone, company: text(b.company), city: text(b.city), email: text(b.email), notes: note, message: note, source: "Buying signals"};
@@ -365,10 +517,11 @@ export class Store extends DurableObject {
     return {ok: true, at: Date.now()};
   }
 
-  team(sent) {
+  async team(sent) {
     for (const kind of KINDS) for (const x of (Array.isArray(sent[kind]) ? sent[kind] : []).slice(0, 300)) {
       const {key, ...value} = x || {}, body = JSON.stringify(value);
       if (typeof key !== "string" || !key || key.length > 300 || !(Number(value.at) > 0) || body.length > 5000) continue;
+      if (kind === "people" && !value.gone && await this.isBlocked(value)) { this.forget(key, value); continue }
       const [old] = this.all("SELECT data, at FROM team WHERE kind = ? AND key = ?", kind, key);
       if (old && (old.at > value.at || old.data === body)) continue;
       this.sql.exec("INSERT OR REPLACE INTO team VALUES(?, ?, ?, ?)", kind, key, body, Number(value.at));
@@ -398,7 +551,7 @@ export class Store extends DurableObject {
     const at = Date.parse(sent.updated), now = Date.now(), firstRun = this.get("updated") === null;
     if (at < Date.parse(this.get("updated") || 0)) return json({ok: true, skipped: "older than the current data"});
     const rows = [];
-    for (const r of sent.rows) rows.push([(await sha(text(r.company || r.title, 500).toLowerCase())).slice(0, 16), r]);
+    for (const r of sent.rows) if (!this.companyBlocked(r.company)) rows.push([(await sha(text(r.company || r.title, 500).toLowerCase())).slice(0, 16), r.sheet ? {...r, sheet: await this.cleanSheet(r.sheet)} : r]);
     let added = 0;
     this.ctx.storage.transactionSync(() => {
       const old = new Map(this.all("SELECT * FROM leads").map(l => [l.id, l])), seen = new Set();
@@ -435,6 +588,7 @@ export class Store extends DurableObject {
       for (const [id, o] of old) if (o.live === 1 && !seen.has(id)) this.sql.exec("UPDATE leads SET live = 0, changed = ? WHERE id = ?", now, id);
       this.sql.exec("DELETE FROM leads WHERE live = 0 AND status = '' AND changed < ? AND id NOT IN (SELECT id FROM own)", now - 90 * DAY);
       this.sql.exec("DELETE FROM history WHERE at < ? OR id NOT IN (SELECT id FROM leads)", now - 365 * DAY);
+      this.sql.exec("DELETE FROM found WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM guess WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM own WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM dates WHERE id NOT IN (SELECT id FROM leads)");
@@ -444,7 +598,7 @@ export class Store extends DurableObject {
       if (sent.sheet?.post?.startsWith("https://script.google.com/macros/s/")) this.set("sheet", {open: sent.sheet.open, post: sent.sheet.post});
       this.set("sheetMissed", !sent.sheet);
     });
-    this.ctx.waitUntil((async () => { for (const l of this.all("SELECT id FROM leads WHERE pending = 1 LIMIT 15")) await this.toSheet(l.id); await this.sortOut() })());
+    this.ctx.waitUntil((async () => { for (const l of this.all("SELECT id FROM leads WHERE pending = 1 LIMIT 15")) await this.toSheet(l.id); await this.sortOut(); if (!this.get("findAt")) this.set("findAt", now + MIN); await this.wake() })());
     return json({ok: true, companies: rows.length, added});
   }
 
@@ -452,7 +606,7 @@ export class Store extends DurableObject {
   async admin(me, way, request) {
     if (way === "GET /admin") return json(this.adminState(me));
     if (way === "GET /admin/backup") {
-      return json({saved: new Date().toISOString(), leads: this.all("SELECT * FROM leads").map(l => this.lead(l, true)), team: this.team({}).team, events: this.get("events"), settings: this.settings()}, 200,
+      return json({saved: new Date().toISOString(), leads: this.all("SELECT * FROM leads").map(l => this.lead(l, true)), team: (await this.team({})).team, events: this.get("events"), settings: this.settings()}, 200,
         {"Content-Disposition": `attachment; filename="buying-signals-backup-${isoDay(Date.now())}.json"`});
     }
     if (request.method !== "POST") throw new Refused(404, "Not found.");
@@ -464,6 +618,21 @@ export class Store extends DurableObject {
         if (!LOGOUT.includes(b.logout)) throw new Refused(400, "Choose one of the listed times.");
         this.set("settings", {...this.settings(), logout: b.logout});
         this.note("Auto logout changed to " + (b.logout ? b.logout + " minutes" : "never")); break;
+      case "POST /admin/kit": {
+        const min = Number(b.min), max = Number(b.max); if (!(min >= 0 && max >= min && max <= 1e7)) throw new Refused(400, "Type the lowest and highest usual price of one kit.");
+        this.set("kit", max ? {min, max} : null); this.note("Usual kit price changed"); break;
+      }
+      case "POST /admin/report": {
+        if (b.off) { this.sql.exec("DELETE FROM kv WHERE k = 'report'"); this.note("Morning report switched off"); break }
+        if (b.test) { const p = this.get("report"); if (!p) throw new Refused(409, "Connect Telegram first."); await this.telegram(p.token, "sendMessage", {chat_id: p.chat, text: this.reportText(), link_preview_options: {is_disabled: true}}); break }
+        const token = text(b.token, 100); if (!/^\d+:[\w-]{30,}$/.test(token)) throw new Refused(400, "Paste the whole token from BotFather.");
+        const chats = (await this.telegram(token, "getUpdates", {})).map(u => u.message?.chat || u.my_chat_member?.chat).filter(Boolean), chat = chats.at(-1);
+        if (!chat) throw new Refused(409, "The bot has no messages yet. Open your bot in Telegram, press Start, and try again.");
+        this.set("report", {token, chat: chat.id, to: text(chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") || "your chat", 80), origin: new URL(request.url).origin + "/", next: this.nextReport()});
+        await this.telegram(token, "sendMessage", {chat_id: chat.id, text: "Connected. Your report comes here every morning at 8."}); await this.wake(); this.note("Morning report connected to Telegram"); break;
+      }
+      case "POST /admin/block": await this.block({value: b.value}); break;
+      case "POST /admin/unblock": await this.unblock(b.value); break;
       case "POST /admin/goal": {
         const clients = Number(b.clients), value = Number(b.value);
         if (!(clients >= 0 && clients <= 1e5 && value >= 0 && value <= 1e11)) throw new Refused(400, "Type a number of clients and an order value.");
@@ -528,7 +697,7 @@ export class Store extends DurableObject {
   }
   adminState(me) {
     return {
-      about: this.get("about", ""), goal: this.get("goal"), extraAI: this.get("extraAI") && EXTRA[this.get("extraAI").provider].name, settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"), giftflow: this.get("giftflow") && new URL(this.get("giftflow")).hostname,
+      about: this.get("about", ""), goal: this.get("goal"), kit: this.get("kit"), report: this.get("report") && {to: this.get("report").to}, stopped: this.stopped(), blocked: this.all("SELECT count(*) n FROM blocked")[0].n, extraAI: this.get("extraAI") && EXTRA[this.get("extraAI").provider].name, settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"), giftflow: this.get("giftflow") && new URL(this.get("giftflow")).hostname,
       sessions: this.all("SELECT * FROM sessions ORDER BY seen DESC").map(s => ({id: s.hash.slice(0, 12), made: s.made, seen: s.seen, agent: s.agent, here: s.hash === me.hash})),
       keys: this.all("SELECT id, name, hint, private, write, made, used FROM keys ORDER BY made"),
       hooks: this.all("SELECT * FROM hooks ORDER BY made").map(({secret, auth, ...h}) => ({...h, events: JSON.parse(h.events), auth: !!auth,
@@ -539,12 +708,12 @@ export class Store extends DurableObject {
 
   // ---- Records as other systems see them: flat, with plain names
   lead(l, all) {
-    const r = JSON.parse(l.data), own = this.own(l.id), s = withOwn(JSON.parse(l.sheet || "{}"), own), when = ms => ms ? new Date(ms).toISOString() : null;
+    const r = this.row(l), own = r.own, s = r.sheet, f = r.found, when = ms => ms ? new Date(ms).toISOString() : null;
     return {
       id: l.id, company: r.company || "", status: l.status || "To review", priority: r.priority || "", score: r.score || 0, type: r.sector || "", size: r.size || "", ask_for: r.ask || "", signals: r.signals || [], reason: r.why || "",
-      headline: r.title || "", source: r.source || "", source_url: r.url || "", signal_date: r.date || null, places: r.places || [], not_open_yet: !!r.early,
+      headline: r.title || "", source: r.source || "", source_url: r.url || "", signal_date: r.date || null, places: r.places || [], not_open_yet: !!r.early, grade: r.grade, score_reasons: r.points, suggested_gift: r.offer.gift, estimated_quantity: r.offer.count || null, website: f?.site || "", news: (r.news || []).map(n => n.url),
       find_contact_url: r.find_contact || "", follow_up: l.follow || null, active: !!l.live, first_seen: when(l.first), updated_at: when(l.changed),
-      ...(all ? {opening_line: s.line || "", phone: s.phone || "", email: s.email || "", contact_linkedin: s.person || "", notes: s.notes || "", contact_name: own.name || "", contact_job_title: own.role || "", owner: own.owner || "", order_value: own.value ?? null, stock_held: own.stock ?? null,
+      ...(all ? {public_emails: (f?.emails || []).map(e => e.value), public_phones: (f?.phones || []).map(e => e.value), public_people: (f?.people || []).map(p => `${p.name}, ${p.role}`), contact_sources: [...new Set([...(f?.people || []), ...(f?.emails || []), ...(f?.phones || [])].map(x => x.url))], contacts_checked_at: f?.site ? when(f.at) : null, opening_line: s.line || "", phone: s.phone || "", email: s.email || "", contact_linkedin: s.person || "", notes: s.notes || "", contact_name: own.name || "", contact_job_title: own.role || "", owner: own.owner || "", order_value: own.value ?? null, stock_held: own.stock ?? null,
         team_notes: (own.notes || []).map(n => `${isoDay(n.at)}${n.by ? " " + n.by : ""}: ${n.text}`).join("\n")} : {}),
     };
   }
@@ -589,7 +758,7 @@ export class Store extends DurableObject {
     if (kind === "leads") {
       // Companies that left the news are included when asked for, or when catching up on changes.
       list = this.all("SELECT * FROM leads WHERE changed >= ? ORDER BY changed DESC, id", from).filter(l => l.live || l.status || yes("include_inactive") || since).map(l => this.lead(l, key.private))
-        .filter(l => is("status", l.status) && is("priority", l.priority) && is("type", l.type) && has("signal", l.signals) && has("place", l.places) && find(l.company, l.headline) && (!yes("has_contact") || l.phone || l.email));
+        .filter(l => is("status", l.status) && is("priority", l.priority) && is("grade", l.grade) && is("type", l.type) && has("signal", l.signals) && has("place", l.places) && find(l.company, l.headline) && (!yes("has_contact") || l.phone || l.email || l.public_phones?.length || l.public_emails?.length));
     } else if (kind === "events") {
       const plans = Object.fromEntries(this.all("SELECT key, data FROM team WHERE kind = 'plans'").map(r => [r.key, JSON.parse(r.data)])), today = isoDay(now);
       list = (this.get("events")?.events || []).filter(e => yes("include_past") || !e.end || e.end >= today).map(e => this.event(e, plans[e.name] || {}, key.private))
@@ -619,7 +788,7 @@ export class Store extends DurableObject {
   }
   async wake() {
     const [{due}] = this.all("SELECT min(o.due) due FROM outbox o JOIN hooks h ON h.id = o.hook WHERE h.paused = 0 AND o.due IS NOT NULL");
-    if (due !== null) await this.ctx.storage.setAlarm(Math.max(due, Date.now() + 500));
+    const report = this.get("report"), times = [due, report?.next, report && this.quietAt(), this.get("findAt")].filter(Boolean); if (times.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 500));
   }
   async deliver(hook, body) {
     let result, ok = false;
@@ -633,7 +802,20 @@ export class Store extends DurableObject {
     this.sql.exec("UPDATE hooks SET last = ?, result = ? WHERE id = ?", Date.now(), result, hook.id);
     return {ok, result};
   }
+  /** When to say that updates have stopped: 6 hours after the last one, once. */
+  quietAt() { const last = this.get("updated"); return last && this.get("quietTold") !== last ? Date.parse(last) + 6 * HOUR : null }
   async alarm() {
+    const p = this.get("report");
+    if (p && p.next <= Date.now()) {
+      // Moved on first, so that a problem cannot send the same report again and again.
+      this.set("report", {...p, next: this.nextReport()});
+      try { await this.telegram(p.token, "sendMessage", {chat_id: p.chat, text: this.reportText(), link_preview_options: {is_disabled: true}}) } catch (e) { this.note("The morning report could not be sent: " + e.message) }
+    }
+    if (p && this.quietAt() && this.quietAt() <= Date.now()) {
+      this.set("quietTold", this.get("updated"));
+      try { await this.telegram(p.token, "sendMessage", {chat_id: p.chat, disable_notification: true, text: "No news update has arrived for more than 6 hours. The app still works, but new companies are not being added."}) } catch {}
+    }
+    if (this.get("findAt") && this.get("findAt") <= Date.now()) { await this.findOne(); return this.wake() }
     const hooks = new Map(this.all("SELECT * FROM hooks WHERE paused = 0").map(h => [h.id, h]));
     // At most 40 a round, because Cloudflare's free plan allows 50 outgoing calls each time.
     const due = this.all("SELECT o.* FROM outbox o JOIN hooks h ON h.id = o.hook WHERE h.paused = 0 AND o.due <= ? ORDER BY o.id LIMIT 40", Date.now());

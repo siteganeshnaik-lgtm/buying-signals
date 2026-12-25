@@ -13,7 +13,7 @@ Date.now = () => clock;
 beforeEach(() => {
   const db = new DatabaseSync(":memory:"); clock = Date.parse("2026-12-25T06:00:00Z"); calls = []; alarm = null; jobs = [];
   answer = () => Response.json({ok: true});
-  globalThis.fetch = async (url, o) => { calls.push({url: String(url), body: JSON.parse(o.body), headers: o.headers}); return answer(String(url)) };
+  globalThis.fetch = async (url, o) => { calls.push({url: String(url), body: o.body ? JSON.parse(o.body) : null, headers: o.headers}); return answer(String(url)) };
   const sql = {exec(q, ...a) { if (!a.length && q.includes("CREATE")) { db.exec(q); return {toArray: () => []} } const rows = db.prepare(q).all(...a); return {toArray: () => rows} }};
   store = new Store({storage: {sql, transactionSync: f => f(), setAlarm: async t => { alarm = t }}, waitUntil: p => jobs.push(p)}, {TEAM_HASH: sha(TEAM), INGEST_KEY: "ingest"});
 });
@@ -84,8 +84,8 @@ test("the API needs a key, hides contact details unless allowed, and changes a s
   const a = await admin(await signIn()), k1 = (await a("/keys/add", {name: "Read"})).body.key, k2 = (await a("/keys/add", {name: "All", private: true, write: true})).body.key;
   const v1 = (p, key, o) => call("/v1" + p, o?.body, {...o, headers: {"X-API-Key": key}});
   assert.equal((await v1("/leads", "bsk_no")).status, 401); assert.equal((await call("/v1/leads", null, {cookie: await signIn()})).status, 401);
-  let r = (await v1("/leads?priority=a", k1)).body; assert.equal(r.total, 1); assert.equal("phone" in r.data[0], false); const id = r.data[0].id;
-  assert.equal((await v1("/leads?priority=a", k2)).body.data[0].phone, "98");
+  let r = (await v1("/leads?search=acme", k1)).body; assert.equal(r.total, 1); assert.equal(r.data[0].grade, "Warm"); assert.equal("phone" in r.data[0], false); const id = r.data[0].id;
+  assert.equal((await v1("/leads?search=acme&grade=warm", k2)).body.data[0].phone, "98");
   assert.equal((await v1("/people", k1)).status, 403); assert.equal((await v1("/leads/" + id, k1, {method: "PATCH", body: {status: "Won"}})).status, 403);
   assert.equal((await v1("/leads/" + id, k2, {method: "PATCH", body: {status: "Won"}})).body.status, "Won");
   assert.match((await v1("/leads?format=csv", k1)).body, /"'=Beta"/);
@@ -102,12 +102,12 @@ test("webhooks: new companies and changes are sent, signed and retried", async (
   for (const url of ["http://x.example/", "https://127.0.0.1/", "https://localhost/", O + "/api/x", "nonsense"]) assert.equal((await a("/hooks/add", {name: "x", url, events: ["lead.created"]})).status, 400, url);
   const {body: h} = await a("/hooks/add", {name: "CRM", url: "https://crm.example/in", auth: "Token 1", events: ["lead.created", "lead.status_changed", "person.saved"]});
   assert.equal(JSON.stringify((await a("")).body).includes(h.secret), false);
-  await call("/team", {people: [{key: "p", name: "Ravi", at: 1}]}, {cookie}); assert.equal(alarm, null);   // no contact details allowed
+  await call("/team", {people: [{key: "p", name: "Ravi", at: 1}]}, {cookie}); assert.equal((await a("")).body.hooks[0].waiting, 0);   // no contact details allowed
   calls = []; await ingest([lead("Acme"), lead("New Co", {sheet: {status: "New", phone: "98"}})]); assert.ok(alarm);
   clock += 1000; answer = () => new Response("", {status: 500}); await store.alarm();
   assert.equal(calls.length, 1); assert.equal(calls[0].body.event, "lead.created"); assert.equal(calls[0].body.company, "New Co"); assert.equal("phone" in calls[0].body, false);
   assert.equal(calls[0].headers.Authorization, "Token 1"); assert.equal(calls[0].headers["X-Signature"], "sha256=" + createHmac("sha256", h.secret).update(JSON.stringify(calls[0].body)).digest("hex"));
-  assert.equal(alarm, clock + 60e3); await store.alarm(); assert.equal(calls.length, 1);
+  store.set("findAt", 0); await store.wake(); assert.equal(alarm, clock + 60e3); await store.alarm(); assert.equal(calls.length, 1);
   clock += 61e3; answer = () => Response.json({ok: true}); await store.alarm(); assert.equal(calls.length, 2);
   assert.equal((await a("")).body.hooks[0].waiting, 0);
   answer = () => new Response("", {status: 500}); await a("/hooks/sendall", {id: h.hooks[0].id});
@@ -216,4 +216,73 @@ test("the AI sorts companies of unknown type once, and an extra AI service helps
   answer = u => u.includes("groq") ? Response.json({choices: [{message: {content: "From Groq"}}]}) : Response.json({ok: true});
   const s = (await a("/ai", {provider: "groq", key: "gsk_right_key_1"})).body; assert.equal(s.extraAI, "Groq"); assert.doesNotMatch(JSON.stringify(s), /gsk_right/);
   store.env.AI.run = async () => { throw Error("4006: daily free allocation") }; assert.equal((await call("/write", {id: rows[0].id, kind: "followup", language: "English"}, {cookie})).body.text, "From Groq");
+});
+
+const { rate, estimate, allowed, readPeople, readContacts } = await import("../worker/insight.js");
+const site = pages => u => { const at = pages[u]; const r = new Response(at ?? "", {status: at === undefined ? 404 : 200, headers: {"Content-Type": u.endsWith(".txt") ? "text/plain" : "text/html"}}); Object.defineProperty(r, "url", {value: u}); return r };
+const ACME = {"https://acme.com/robots.txt": "User-agent: *\nDisallow: /team/private", "https://acme.com/": '<title>Acme | Home</title><a href="/contact">Contact</a><a href="/team">Team</a><a href="/team/private">x</a><a href="https://other.com/contact">y</a>',
+  "https://acme.com/contact": 'Call <a href="tel:+914422334455">044 2233 4455</a> or hr&#64;acme.com, info@acme.com, someone@gmail.com', "https://acme.com/team": "<h3>Meena Rajan</h3><p>Head of Human Resources</p><h3>Arun Das</h3><p>Software Engineer</p><h3>Our Team</h3><p>Marketing Manager</p>", "https://acme.com/team/private": "secret@acme.com"};
+
+test("the score follows the news, says why, and old news is no longer a reason to call", () => {
+  const now = Date.parse("2026-12-25T00:00:00Z"), at = d => new Date(now - d * 864e5).toISOString();
+  const big = {signals: ["Hiring 100+"], why: "Hiring of about 200 people in Chennai", title: "", date: at(1)}; let r = rate(big, {now, named: true}); assert.deepEqual([r.score, r.grade], [90, "Hot"]); assert.equal(r.why.length, 4);
+  assert.equal(rate({signals: ["New office"], date: at(2)}, {now}).grade, "Warm"); assert.equal(rate({signals: ["Award win"], date: at(20)}, {now}).grade, "Watch");
+  assert.equal(rate({...big, date: at(70)}, {now, named: true}).grade, "Watch"); assert.equal(rate({signals: []}, {now}).score, 0);
+  const e = estimate(big, {min: 500, max: 1000}); assert.deepEqual([e.count, e.min, e.max], [200, 100000, 200000]); assert.equal(estimate({signals: ["Funding"], title: "Raises ₹50 crore"}, {min: 1, max: 2}).count, 0);
+});
+
+test("robots.txt rules are followed", () => {
+  const t = "User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /private\nAllow: /private/contact\nDisallow: /*.php$\nDisallow:";
+  assert.deepEqual(["/", "/private/x", "/private/contact", "/a.php", "/a.php5"].map(p => allowed(t, p)), [true, false, true, false, true]); assert.equal(allowed("User-agent: *\nDisallow: /", "/"), false); assert.equal(allowed("", "/"), true);
+});
+
+test("only people whose name and fitting job are on the page are read", () => {
+  const names = t => readPeople(t, "u").map(p => p.name);
+  assert.deepEqual(names("Meena Rajan\nHead of HR\nArun Das\nSoftware Engineer\nDr. Latha Iyer, Managing Director\nOur Services\nMarketing Head"), ["Meena Rajan", "Dr. Latha Iyer"]);
+  assert.deepEqual(names("We are looking for an HR manager\nJoin Us\nHuman Resources Manager\nChennai Office"), []);
+  assert.deepEqual(readContacts("Fax 2020 12 25, ph: +91 98765 43210, 0422-2572177, logo@2x.png a@acme.com", "u", "acme.com").phones.map(p => p.value), ["+91 98765 43210", "+91 42225 72177"]);
+});
+
+test("public contacts come from the company's own site, with the page they were on", async () => {
+  await ingest([lead("Acme")]); const cookie = await signIn(), id = (await call("/data", null, {cookie})).body.rows[0].id, f = site({...ACME});
+  answer = u => u.includes("dns-query") ? Response.json({Status: 0, Answer: [{type: 15}]}) : f(u); calls = [];
+  const {body} = await call("/find", {id}, {cookie}), at = "https://acme.com/";
+  assert.deepEqual(body.found.emails.map(e => [e.value, e.kind, e.url]), [["hr@acme.com", "HR", at + "contact"], ["info@acme.com", "General", at + "contact"]]);
+  assert.deepEqual(body.found.phones.map(p => p.value), ["+91 44223 34455"]); assert.deepEqual(body.found.people, [{name: "Meena Rajan", role: "Head of Human Resources", url: at + "team"}]); assert.equal(body.found.mail, true);
+  assert.equal(calls.some(c => /private|other\.com/.test(c.url)), false); const [r] = (await call("/data", null, {cookie})).body.rows; assert.equal(r.score, 70); assert.equal(r.grade, "Hot");
+  const a = await admin(cookie), k = (await a("/keys/add", {name: "Read"})).body.key, k2 = (await a("/keys/add", {name: "All", private: true})).body.key, get = async key => (await call("/v1/leads/" + id, null, {headers: {"X-API-Key": key}})).body;
+  assert.equal(JSON.stringify(await get(k)).includes("Meena"), false); assert.deepEqual((await get(k2)).public_people, ["Meena Rajan, Head of Human Resources"]);
+  answer = site({"https://shut.com/robots.txt": "User-agent: *\nDisallow: /", "https://shut.com/": "x"}); assert.equal((await call("/find", {id, site: "shut.com"}, {cookie})).status, 409); assert.equal(calls.some(c => c.url === "https://shut.com/"), false);
+  answer = site({}); assert.equal((await call("/find", {id, site: "none.example"}, {cookie})).status, 404); assert.equal((await call("/find", {id, site: "10.0.0.1"}, {cookie})).status, 404);
+});
+
+test("the strongest companies are looked up by themselves, one a minute, and not again for 90 days", async () => {
+  await ingest([lead("Acme"), lead("Beta Corp", {signals: ["Award win"]})]); const f = site(ACME); answer = u => u.includes("dns-query") ? new Response("no", {status: 500}) : f(u);
+  clock += 61e3; calls = []; await store.alarm(); assert.ok(calls.some(c => c.url === "https://acme.com/")); assert.equal(calls.some(c => c.url.includes("beta")), false); assert.equal(alarm, clock + 60e3);
+  clock += 61e3; await store.alarm(); assert.ok(calls.some(c => c.url.includes("betacorp"))); clock += 61e3; await store.alarm(); assert.equal(store.get("findAt"), 0);
+  calls = []; await ingest([lead("Acme"), lead("Beta Corp")]); clock += 61e3; await store.alarm(); assert.equal(calls.filter(c => /acme|beta/.test(c.url)).length, 0);
+});
+
+test("a person, a domain and a company that must not be contacted are deleted and stay away", async () => {
+  const rows = () => [lead("Acme", {sheet: {status: "New", phone: "98765 43210"}}), lead("Beta", {sheet: {status: "New", email: "a@beta.in"}}), lead("Gamma")];
+  await ingest(rows()); const cookie = await signIn(), a = await admin(cookie), data = async () => Object.fromEntries((await call("/data", null, {cookie})).body.rows.map(r => [r.company, r])), d = await data();
+  await call("/lead", {id: d.Gamma.id, set: {name: "Ravi", phone: "+91 98765 43210"}}, {cookie}); await call("/team", {people: [{key: "p", name: "Ravi", phone: "9876543210", event: "E", at: 5}]}, {cookie});
+  assert.equal((await call("/block", {id: d.Gamma.id}, {cookie})).status, 200); let n = await data(); assert.equal(n.Acme.sheet.phone, ""); assert.equal(n.Gamma.own.phone, undefined); assert.equal(n.Gamma.own.name, undefined);
+  assert.equal((await call("/team", {}, {cookie})).body.team.people[0].gone, true); assert.equal(JSON.stringify(store.all("SELECT * FROM blocked")).includes("98765"), false);
+  clock += HOUR; await ingest(rows()); assert.equal((await data()).Acme.sheet.phone, "");
+  assert.equal((await call("/lead", {id: d.Acme.id, set: {phone: "098765-43210"}}, {cookie})).status, 409); assert.equal((await call("/lead/add", {company: "Delta", phone: "9876543210"}, {cookie})).status, 409);
+  assert.equal((await a("/block", {value: "gmail.com"})).status, 400); assert.equal((await a("/block", {value: "beta.in"})).status, 200); assert.equal((await data()).Beta, undefined);
+  await call("/block", {id: d.Gamma.id, whole: true}, {cookie}); clock += HOUR; await ingest([...rows(), lead("Gamma Limited")]); assert.deepEqual(Object.keys(await data()), ["Acme"]);
+  assert.equal((await call("/lead/add", {company: "Gamma"}, {cookie})).status, 409); assert.deepEqual((await a("")).body.stopped, {companies: ["Beta", "Gamma"], domains: ["beta.in"]});
+  assert.equal((await a("/unblock", {value: "nobody@x.in"})).status, 404); assert.equal((await a("/unblock", {value: "Gamma"})).status, 200); clock += HOUR; await ingest([...rows()]); assert.ok((await data()).Gamma);
+});
+
+test("the morning report goes to Telegram at eight, once a day, without contact details", async () => {
+  await ingest([lead("Acme", {sheet: {status: "New", phone: "98765 43210"}})]); const a = await admin(await signIn()), token = "123456:" + "x".repeat(35);
+  answer = () => Response.json({ok: true, result: []}); assert.equal((await a("/report", {token: "abc"})).status, 400); assert.equal((await a("/report", {token})).status, 409);
+  answer = () => Response.json({ok: true, result: [{message: {chat: {id: 7, first_name: "Priya"}}}]}); const s = await a("/report", {token}); assert.equal(s.body.report.to, "Priya"); assert.equal(JSON.stringify(s.body).includes("xxxx"), false);
+  store.set("findAt", 0); store.set("quietTold", store.get("updated")); clock = Date.parse("2026-12-26T02:30:00Z"); calls = []; await store.alarm();
+  assert.equal(calls.length, 1); assert.equal(calls[0].body.chat_id, 7); assert.match(calls[0].body.text, /1 new company[\s\S]*Acme/); assert.doesNotMatch(calls[0].body.text, /98765/); assert.match(calls[0].body.text, /no news update/);
+  clock += 60e3; await store.alarm(); assert.equal(calls.length, 1); assert.equal(alarm, Date.parse("2026-12-27T02:30:00Z"));
+  clock += HOUR; await ingest([lead("Acme")]); store.set("findAt", 0); calls = []; clock += 7 * HOUR; await store.alarm(); await store.alarm(); assert.equal(calls.filter(c => /more than 6 hours/.test(c.body?.text)).length, 1);
 });
