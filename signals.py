@@ -9,6 +9,7 @@ Needs Python 3.11+. Building the site also needs the `cryptography` package.
 import argparse, base64, csv, html, json, math, os, re, shutil, sys, time, tomllib
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -119,8 +120,15 @@ def people(title):
     return max((int(n.replace(",", "")) for n in found), default=0)
 
 
+def places(text, market):
+    """The region's cities and states named in a text, each under one spelling."""
+    same = market.get("same", {})
+    found = [same.get(w, w) for w in market["inside"] if has(w, text)]
+    return [w for w in dict.fromkeys(found) if w != market["region"]]
+
+
 def score(item, signal, cfg, now):
-    """Return (points, reasons), or None if the item is not a real match."""
+    """Return (points, reason, places, not open yet), or None if the item is not a real match."""
     s, body = cfg["score"], f"{item['title']} {item['text']}"
     age = max(0.0, (now - item["date"]).total_seconds() / 86400)
     window = signal.get("days", cfg["market"]["max_age_days"])
@@ -141,9 +149,10 @@ def score(item, signal, cfg, now):
     count = people(item["title"])
     early = any(has(w, item["title"]) for w in signal.get("early", []))
     size = 20 if count >= 500 else 15 if count >= 100 else 0
+    where = places(body, m)
     why = [signal["name"] + (f" of about {count:,} people" if size and signal["name"] == "Hiring" else "")
-           + (f" in {near[0]}" if near else "") + (f", {age:.0f} days ago" if age >= 2 else ", in the last 2 days") + (", not open yet" if early else "")]
-    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"] + size + 10 * early), why[0]
+           + (f" in {where[0]}" if where else f" in {near[0]}" if near else "") + (f", {age:.0f} days ago" if age >= 2 else ", in the last 2 days") + (", not open yet" if early else "")]
+    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"] + size + 10 * early), why[0], where, early
 
 
 def lever_jobs(board):
@@ -181,12 +190,15 @@ BOARDS = {"smartrecruiters": (smartrecruiters_jobs, "https://careers.smartrecrui
 def hiring(b, cfg, now):
     """One row per company: the openings it published in the chosen period, on its own job board."""
     h, (read, base) = cfg["hiring"], BOARDS[b["on"]]
-    roles = [(when, title.strip()) for title, place, when in read(b["board"])
+    m, where = cfg["market"], Counter()
+    roles = [(when, title.strip(), place) for title, place, when in read(b["board"])
              if 0 <= (now - when).total_seconds() < h["days"] * 86400 and any(has(w, place) for w in cfg["market"]["inside"])
              and (not h["roles"] or any(has(w, title) for w in h["roles"]))]
     if len(roles) < h["min_roles"]:
         return None
-    roles.sort(reverse=True)
+    for *_, place in roles:
+        where.update(places(place, m))
+    roles = sorted(((when, title) for when, title, _ in roles), reverse=True)
     names = list(dict.fromkeys(t for _, t in roles))
     title = f"{b['company']} opened {len(roles)} role{'s' * (len(roles) > 1)} in {cfg['market']['region']}: " + ", ".join(names[:4])
     days = lambda r: (now - r[0]).total_seconds() / 86400
@@ -203,7 +215,8 @@ def hiring(b, cfg, now):
     return {"score": min(100, h["weight"] + fresh + size + 10 * rising + 10 * bool(key)), "signal": "Hiring",
             "people": len(roles), "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),
             "why": why,
-            "source": "Company job board", "date": roles[0][0].isoformat(), "url": base + b["board"]}
+            "source": "Company job board", "date": roles[0][0].isoformat(), "url": base + b["board"],
+            "places": [w for w, _ in where.most_common()]}
 
 
 def all_boards(cfg, found="boards.json"):
@@ -244,7 +257,7 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
                     rows.append({"score": result[0], "signal": signal["name"], "company": company(i["title"]),
                                  "people": people(i["title"]) if signal["name"] == "Hiring" else 0,
                                  "title": i["title"], "why": result[1], "source": i["source"],
-                                 "date": i["date"].isoformat(), "url": i["url"]})
+                                 "date": i["date"].isoformat(), "url": i["url"], "places": result[2], "early": result[3]})
     if boards:
         with ThreadPoolExecutor(3) as pool:
             for row, error in pool.map(board, all_boards(cfg)):
@@ -279,9 +292,12 @@ def by_company(rows, cfg):
             first["score"] = min(100, first["score"] + 10)
             first["signals"].append(r["signal"])
             first["people"] = max(first.get("people", 0), r.get("people", 0))
+            first["places"] = list(dict.fromkeys(first["places"] + (r.get("places") or places(r["title"] + " " + r["why"], cfg["market"]))))
+            first["early"] = first["early"] or r.get("early", False)
             first["why"] += ". Also: " + r["why"]
         else:
-            out.append(r | {"signals": [r["signal"]]})
+            out.append(r | {"signals": [r["signal"]], "early": r.get("early", False),
+                            "places": r.get("places") or places(r["title"] + " " + r["why"], cfg["market"])})
     s = cfg["score"]
     for r in out:
         if r.pop("people", 0) >= s["many"]:
@@ -296,18 +312,27 @@ SHEET_NAMES = {"New factory": "New office"}
 
 
 def send_to_sheet(rows, url):
-    """Post the rows to the Google Sheet's own script. The address is a secret, so never print it."""
+    """Post the rows to the Google Sheet's own script. Return (problem, answer). The address is a secret, so never print it."""
     if not url.startswith("https://script.google.com/macros/s/"):
-        return "the SHEET_WEBHOOK secret is not a Google Apps Script web app address"
-    # The sheet's script picks an opening line by "signal"; it knows a new factory as a new office.
-    body = json.dumps({"rows": [r | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in rows if r["company"]]}).encode()
+        return "the SHEET_WEBHOOK secret is not a Google Apps Script web app address", {}
+    # The first version of the sheet's script picked an opening line by "signal" and knew a new factory as a new office.
+    body = json.dumps({"rows": [r | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in rows if r["company"]][:500]}).encode()
     try:
         req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=90) as r:
+        with urllib.request.urlopen(req, timeout=120) as r:
             answer = json.loads(r.read())
-        return None if answer.get("ok") else "the sheet's script reported an error"
+        return (None, answer) if answer.get("ok") else ("the sheet's script reported an error", {})
     except ERRORS as e:
-        return type(e).__name__
+        return type(e).__name__, {}
+
+
+def add_sheet(rows, answer):
+    """Add what the sheet knows (status, opening line, contact) to each row, plus companies being followed up that left the news."""
+    named = [r for r in rows if r["company"]]
+    for r, extra in zip(named, answer.get("rows", [])):
+        r["sheet"] = extra
+    return rows + [{"score": 0, "priority": "C", "signals": [], "why": "", "title": "", "url": "", "source": "Your sheet", "find_contact": "",
+                    "places": [], "early": False, "date": datetime.now(timezone.utc).isoformat()} | k for k in answer.get("kept", [])]
 
 
 def write_csv(rows, path):
@@ -376,10 +401,13 @@ def main():
     shutil.copy("web/index.html", site)
     shutil.copy("web/team.js", site)
     payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows, "events": load_events(now=now)}
-    (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
     if sheet := os.environ.get("SHEET_WEBHOOK", "").strip():
-        problem = send_to_sheet(rows, sheet)
+        problem, answer = send_to_sheet(rows, sheet)
         print(f"::warning::Google Sheet not updated: {problem}" if problem else "Google Sheet updated")
+        if "rows" in answer:
+            # The address is stored inside the encrypted file, so the signed-in app can save a status to the sheet.
+            payload |= {"rows": add_sheet(rows, answer), "sheet": {"open": answer.get("url", ""), "post": sheet}}
+    (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
     return 0
 
 

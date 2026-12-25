@@ -16,7 +16,7 @@ Edit `config.toml`: the searches, the places, the words that describe a good mat
 Each signal can look back a different number of days, because a new HR leader stays relevant longer than a funding round. "Not open yet" means the headline says a place is planned or leased, so there may still be time before it opens.
 
 ## Send it to a Google Sheet
-Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's own Apps Script. Each update then adds new companies and refreshes the ones already there. Treat that address like a password.
+Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's own Apps Script. Each update then adds new companies and refreshes the ones already there. The app then also shows each company's opening line, contact and status from the sheet, and a status you choose in the app is saved to the sheet. Treat that address like a password. It is published only inside the encrypted data file, so that the signed-in app can save to the sheet.
 
 ## Where the companies come from
 - Google News searches, chosen in `config.toml`.
@@ -43,6 +43,6 @@ In a public repository anyone can read `events.json`, so keep private notes out 
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.
 - Priority A, B or C comes from how strong and recent the signals are, not from any private information.
-- Marks on companies are saved in the browser you use.
+- Without a Google Sheet, statuses are saved only in the browser you use.
 - Company names are read from headlines and can be wrong. Check before you contact anyone.
 - GitHub pauses scheduled runs after 60 days with no change to a public repository. Re-enable it in the Actions tab.

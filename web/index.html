@@ -3,11 +3,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Ninai Works buying signals</title>
 <style>
-:root{--bg:#f6f7f4;--card:#fff;--ink:#17211b;--soft:#58645c;--line:#d9dfd8;--accent:#0c6b4a;--hot:#a93412;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#111713;--card:#1a221d;--ink:#e9efe9;--soft:#a2afa6;--line:#303b34;--accent:#6fd3a8;--hot:#ff9d78}}
+:root{--bg:#f8f4e9;--card:#fffdf7;--ink:#1d1a14;--soft:#645d4d;--line:#e3dac4;--accent:#77590f;--hot:#a93412;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#16140f;--card:#201d16;--ink:#f1ebdc;--soft:#b5ac96;--line:#3a3529;--accent:#dcbb6a;--hot:#ff9d78}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
 main{max-width:60rem;margin:auto;padding:1.5rem 1rem 4rem}h1{font-size:1.6rem;margin:0}
@@ -32,6 +32,14 @@ summary{cursor:pointer;padding:.35rem 0;min-height:2.2rem}details p{margin:.25re
 .field{display:grid;gap:.2rem;font-size:.9rem;color:var(--soft)}.field input,.field select,.field textarea{width:100%;color:var(--ink);font-size:1rem}#events li .field select{justify-self:stretch}
 textarea{font:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.55rem .75rem;min-height:4.5rem;resize:vertical}
 .person{border-top:1px solid var(--line);padding:.6rem 0;color:var(--ink)}#rpOut .person{border:0;padding:0}.acts{display:flex;flex-wrap:wrap;gap:.4rem .9rem;align-items:center;margin-top:.35rem}.acts a{padding:.6rem 0}
+.cats{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0 0}.cats button{padding:.35rem .8rem;border-radius:99px;min-height:40px}.cats span{color:var(--soft);font-variant-numeric:tabular-nums}
+.cats [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}.cats [aria-pressed=true] span{color:inherit}
+#signals .bar{margin:.75rem 0}#signals li{grid-template-columns:minmax(0,1fr) auto;align-items:start}#signals .soft a,.foot button{color:var(--soft)}
+.pill{display:inline-block;font-size:.8rem;font-weight:500;border:1px solid var(--line);border-radius:99px;padding:.05rem .55rem;margin-left:.4rem;color:var(--soft);white-space:nowrap}.pill.key{color:var(--accent);border-color:currentColor}
+.offer{display:flex;gap:.75rem;align-items:start;justify-content:space-between;background:var(--bg);border-radius:8px;padding:.75rem;margin:.4rem 0}.offer p{margin:0}
+.note{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin:.75rem 0;padding:.4rem .4rem .4rem .9rem;border:1px solid var(--accent);border-radius:8px;min-height:44px}
+.foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline}#more{display:block;margin:1rem auto 0}
+@media(max-width:36rem){.cats{flex-wrap:nowrap;overflow-x:auto;margin-inline:-1rem;padding:2px 1rem .4rem}.cats button{flex:none}#signals li{grid-template-columns:minmax(0,1fr)}#signals li>select{grid-column:1;justify-self:start}#signals .bar select{flex:1 1 8rem;min-width:0}#signals .bar input{flex-basis:100%}.offer{flex-direction:column}}
 @media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#444;--line:#bbb;--accent:#0c6b4a;color-scheme:light}.tabs,.bar,.acts,#rpOut form{display:none!important}main{max-width:none;padding:0}li{break-inside:avoid;padding:.5rem .75rem}h2{break-after:avoid}}
 </style>
 <main>
@@ -44,11 +52,15 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
   <div class="tabs"><button id="tabSignals" aria-pressed="true">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button><button id="tabReport" aria-pressed="false">Report</button></div>
   <section id="signals">
   <h1>Buying signals</h1><p class="soft" id="meta"></p>
+  <p class="note" id="due" hidden><span></span><button>Show them</button></p>
+  <div class="cats" id="cats" role="group" aria-label="Category"></div>
   <div class="bar"><input id="q" type="search" placeholder="Search company or headline" aria-label="Search">
-  <select id="sig" aria-label="Signal type"><option value="">All signals</option></select>
-  <select id="st" aria-label="Status"><option value="open">To review</option><option>Contacted</option><option>Skipped</option><option value="">Everything</option></select>
-  <button id="re">Refresh</button><button id="csv">Download CSV</button></div>
-  <ul id="list"></ul><p id="none" hidden>No signals match these filters.</p>
+  <select id="place" aria-label="Place"><option value="">All places</option></select>
+  <select id="st" aria-label="Status"><option value="open">To review</option><option value="due">Follow-up due</option><option value="active">In progress</option><option value="closed">Won or lost</option><option value="Skipped">Skipped</option><option value="">Every status</option></select>
+  <select id="sort" aria-label="Order"><option value="best">Strongest first</option><option value="new">Newest first</option></select></div>
+  <p class="note" id="said" role="status" hidden><span></span><button>Undo</button></p>
+  <ul id="list"></ul><p id="none" hidden></p><button id="more" hidden>Show more</button>
+  <p class="soft foot"><button id="re">Refresh</button><button id="csv">Download for Excel</button><a id="sheet" target="_blank" rel="noreferrer" hidden>Open your sheet</a></p>
   </section>
   <section id="events" hidden>
   <h1>South India events</h1><p class="soft" id="evMeta" aria-live="polite"></p>
@@ -77,11 +89,45 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
 </main>
 <script>
 const $ = id => document.getElementById(id), bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-let data, pass, marks = {}, evMarks = {};
-try { marks = JSON.parse(localStorage.marks || "{}") } catch {}
+let data, pass, marks = {}, evMarks = {}, myMarks = {}, cat = "best", limit = 15;
 try { evMarks = JSON.parse(localStorage.eventMarks || "{}") } catch {}
 const id = r => (r.company || r.title).toLowerCase();
-for (const k of Object.keys(marks)) if (k.includes("|")) { marks[k.split("|").pop()] ||= marks[k]; delete marks[k] }
+// "myMarks" holds statuses set in this browser and whether the sheet has them. "marks" is what counts now: those, or the sheet's.
+try { myMarks = JSON.parse(localStorage.leadMarks || "null") || Object.fromEntries(Object.entries(JSON.parse(localStorage.marks || "{}")).filter(([, s]) => s).map(([k, s]) => [k.split("|").pop(), {s, at: Date.now()}])) } catch {}
+const STEPS = ["Contacted", "Replied", "Meeting", "Quoted", "Won", "Lost", "Skipped"], ACTIVE = STEPS.slice(0, 4);
+const fromSheet = s => s === "Skip" ? "Skipped" : STEPS.includes(s) ? s : "";
+function settle() {
+  marks = {};
+  for (const r of data.rows) {
+    const m = myMarks[id(r)], newer = m && (!m.ok || !data.sheet || !r.sheet || m.at > Date.parse(data.updated));
+    marks[id(r)] = newer ? m.s : fromSheet(r.sheet?.status);
+    r.follow = newer && m.follow || r.sheet?.follow || "";
+  }
+}
+async function push(r) {
+  const m = myMarks[id(r)];
+  if (!data.sheet || !r.company) return false;
+  try {
+    const res = await fetch(data.sheet.post, {method: "POST", body: JSON.stringify({status: {company: r.company, status: m.s === "Skipped" ? "Skip" : m.s || "New"}})});
+    const answer = await res.json();
+    if (answer.ok && myMarks[id(r)] === m) { m.ok = true; if (answer.follow) m.follow = answer.follow }
+  } catch {}
+  localStorage.leadMarks = JSON.stringify(myMarks); return !!m.ok;
+}
+async function mark(r, s, undo) {
+  const before = marks[id(r)];
+  myMarks[id(r)] = {s, at: Date.now(), follow: s === "Contacted" ? iso(add(today(), 3)) : r.follow}; localStorage.leadMarks = JSON.stringify(myMarks);
+  settle(); draw(); drawReport();
+  const name = r.company || "This lead", text = undo ? `${name} is back to ${s || "To review"}.` : `${name}: ${s || "To review"}.`;
+  const tell = more => { $("said").hidden = false; $("said").firstChild.textContent = text + more; $("said").lastChild.hidden = !!undo; $("said").lastChild.onclick = () => mark(r, before, true) };
+  tell(data.sheet && r.company ? " Saving to your sheet…" : " Saved in this browser.");
+  if (!data.sheet || !r.company) return;
+  const ok = await push(r), m = myMarks[id(r)];
+  if (m.s !== s) return;
+  settle(); draw();
+  tell(ok ? " Saved to your sheet." + (s === "Contacted" && m.follow ? ` Follow up on ${short(day(m.follow))}.` : "") : " Saved here, but your sheet could not be reached. It will try again at the next refresh.");
+}
+async function resend() { for (const r of data.rows) if (myMarks[id(r)] && !myMarks[id(r)].ok) await push(r); settle(); draw() }
 
 async function open_(pw) {
   const res = await fetch("data.json", {cache: "no-store"});
@@ -93,38 +139,79 @@ async function open_(pw) {
   let plain;
   try { plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: bytes(f.iv)}, key, bytes(f.data)) }
   catch { throw Error("That password is not right.") }
-  data = JSON.parse(new TextDecoder().decode(plain)); pass = pw;
+  data = JSON.parse(new TextDecoder().decode(plain)); pass = pw; settle();
 }
 function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e }
+const ORDER = ["New office", "New factory", "Hiring 100+", "New HR leader", "Merger", "Award win", "Funding", "Milestone", "Hiring"];
+const title = s => s === "Hiring" ? "Other hiring" : s;
+const inCat = (r, c) => c === "all" || (c === "best" ? r.priority === "A" : r.signals.includes(c));
+const isDue = r => ACTIVE.includes(marks[id(r)]) && !!r.follow && r.follow <= iso(today());
+// Everything the search, place and status filters allow, before a category is chosen.
+function matching() {
+  const q = $("q").value.trim().toLowerCase(), st = $("st").value, place = $("place").value;
+  return data.rows.filter(r => { const m = marks[id(r)];
+    return (r.company + " " + r.title).toLowerCase().includes(q) && (!place || (r.places || []).includes(place))
+      && (!st || (st === "open" ? !m : st === "due" ? isDue(r) : st === "active" ? ACTIVE.includes(m) : st === "closed" ? ["Won", "Lost"].includes(m) : m === st)) });
+}
 function shown() {
-  const q = $("q").value.toLowerCase(), st = $("st").value;
-  return data.rows.filter(r => (!$("sig").value || r.signals.includes($("sig").value))
-    && (r.company + " " + r.title).toLowerCase().includes(q)
-    && (!st || (st === "open" ? !marks[id(r)] : marks[id(r)] === st)));
+  const rows = matching().filter(r => inCat(r, cat));
+  return $("sort").value === "new" ? rows.sort((a, b) => b.date.localeCompare(a.date)) : rows;
+}
+let fresh = new Set();
+function lead(r) {
+  const li = el("li", "", ""), mid = el("div", "", ""), s = el("select", "", ""), head = el("div", "name", r.company || "Company not clear"), sheet = r.sheet || {};
+  const pill = (text, key) => head.append(" ", el("span", "pill" + (key ? " key" : ""), text));
+  for (const x of r.signals) if (x !== cat) pill(title(x));
+  if (cat !== "best" && r.priority === "A") pill("Best lead", true);
+  if (r.early) pill("Not open yet", true);
+  if (fresh.has(r)) pill("New", true);
+  mid.append(head, el("p", "", r.why + (r.why ? "." : "")));
+  if (ACTIVE.includes(marks[id(r)]) && r.follow) mid.append(el("p", isDue(r) ? "hot" : "soft", (isDue(r) ? "Follow-up due since " : "Follow up on ") + short(day(r.follow)) + "."));
+  const more = el("details", "soft", ""); more.append(el("summary", "", sheet.line ? "Message, contact and source" : "Contact and source"));
+  if (sheet.line) {
+    const box = el("div", "offer", ""), b = el("button", "", "Copy");
+    b.onclick = async () => { try { await navigator.clipboard.writeText(sheet.line); b.textContent = "Copied" } catch { b.textContent = "Select the text to copy" } setTimeout(() => b.textContent = "Copy", 2500) };
+    box.append(el("p", "", sheet.line), b); more.append(box);
+  }
+  const who = el("p", "", ""), put = x => who.append(who.childNodes.length ? " · " : "", x);
+  if (sheet.phone) { const a = el("a", "", sheet.phone); a.href = "tel:" + sheet.phone.replace(/[^\d+]/g, ""); put(a) }
+  if (/^[^\s@]+@[^\s@]+$/.test(sheet.email || "")) { const a = el("a", "", sheet.email); a.href = "mailto:" + encodeURIComponent(sheet.email).replace("%40", "@"); put(a) }
+  if ((sheet.person || "").startsWith("https://")) put(link("Decision-maker on LinkedIn", sheet.person));
+  if (r.find_contact) put(link("Find the HR contact on LinkedIn", r.find_contact));
+  if (who.childNodes.length) more.append(who);
+  if (sheet.notes) more.append(el("p", "", "Your note: " + sheet.notes));
+  if (r.title) { const p = el("p", "", ""); p.append(link(r.title, r.url)); more.append(p) }
+  more.append(el("p", "", [`Priority ${r.priority}, score ${r.score}`, (r.places || []).slice(0, 4).join(", "), new Date(r.date).toLocaleDateString("en-IN", {day: "numeric", month: "short"}), r.source].filter(Boolean).join(" · ")));
+  mid.append(more);
+  s.ariaLabel = "Status for " + (r.company || r.title);
+  for (const v of ["", ...STEPS]) s.add(new Option(v || "To review", v));
+  s.value = marks[id(r)] || ""; s.onchange = () => mark(r, s.value);
+  li.append(mid, s); return li;
 }
 function draw() {
-  const rows = shown();
-  $("list").replaceChildren(...rows.map(r => {
-    const li = el("li", "", ""), mid = el("div", "", ""), a = el("a", "", r.title), s = el("select", "", "");
-    if (r.url.startsWith("https://")) a.href = r.url;
-    a.target = "_blank"; a.rel = "noreferrer";
-    const line = el("p", "", ""); line.append(a);
-    const day = new Date(r.date).toLocaleDateString(undefined, {day: "numeric", month: "short"});
-    mid.append(el("div", "name", r.company || "Company not clear"), el("p", "", r.why + "."), line);
-    line.className = "soft";
-    const foot = el("p", "soft", [r.signals.join(" + "), day, r.source].join(" · "));
-    if (r.find_contact) { const f = el("a", "", "Find HR contact"); f.href = r.find_contact; f.target = "_blank"; f.rel = "noreferrer"; foot.append(" · ", f) }
-    mid.append(foot);
-    s.ariaLabel = "Status for " + (r.company || r.title);
-    for (const [v, t] of [["", "To review"], ["Contacted", "Contacted"], ["Skipped", "Skipped"]]) s.add(new Option(t, v));
-    s.value = marks[id(r)] || "";
-    s.onchange = () => { marks[id(r)] = s.value; localStorage.marks = JSON.stringify(marks); draw() };
-    const n = el("div", "score" + (r.priority === "A" ? " hot" : ""), r.priority); n.append(el("div", "soft", r.score));
-    li.append(n, mid, s); return li;
+  const pool = matching(), rows = shown(), firsts = data.rows.filter(r => r.sheet?.first && today() - day(r.sheet.first) < 2 * 864e5);
+  fresh = new Set(firsts.length < data.rows.length / 3 ? firsts : []);  // when most are new, the label says nothing
+  const present = new Set(data.rows.flatMap(r => r.signals));
+  const list = ["best", ...ORDER.filter(s => present.has(s)), ...[...present].filter(s => !ORDER.includes(s)).sort(), "all"];
+  const at = document.activeElement?.dataset?.cat;
+  $("cats").replaceChildren(...list.map(c => {
+    const b = el("button", "", c === "best" ? "Best leads " : c === "all" ? "All " : title(c) + " "); b.append(el("span", "", pool.filter(r => inCat(r, c)).length));
+    b.dataset.cat = c; b.ariaPressed = String(c === cat); b.onclick = () => { cat = c; limit = 15; draw() }; return b;
   }));
+  if (at) [...$("cats").children].find(b => b.dataset.cat === at)?.focus();
+  const places = new Map(); for (const r of data.rows) for (const p of r.places || []) places.set(p, (places.get(p) || 0) + 1);
+  const have = [...$("place").options].map(o => o.value);
+  for (const [p] of [...places].sort((a, b) => b[1] - a[1])) if (!have.includes(p)) $("place").add(new Option(p));
+  const open = new Set([...$("list").querySelectorAll("details[open]")].map(d => d.dataset.id));
+  $("list").replaceChildren(...rows.slice(0, limit).map(r => { const li = lead(r), d = li.querySelector("details"); d.dataset.id = id(r); d.open = open.has(id(r)); return li }));
   $("list").hidden = !rows.length; $("none").hidden = !!rows.length;
-  $("meta").textContent = `${rows.length} of ${data.rows.length} companies. Updated ${new Date(data.updated).toLocaleString()}.`
-    + (data.failed ? ` ${data.failed} sources failed in this update.` : "");
+  $("none").textContent = cat === "best" && $("st").value === "open" && !$("q").value && !$("place").value ? "You have reviewed all the best leads. Choose another category above." : "Nothing here. Try another category, place or status.";
+  $("more").hidden = rows.length <= limit; $("more").textContent = `Show ${Math.min(15, rows.length - limit)} more of ${rows.length}`;
+  const due = data.rows.filter(isDue).length;
+  $("due").hidden = !due || $("st").value === "due"; $("due").lastChild.textContent = due === 1 ? "Show it" : "Show them"; $("due").firstChild.textContent = due === 1 ? "1 company needs a follow-up." : `${due} companies need a follow-up.`;
+  $("sheet").hidden = !(data.sheet?.open || "").startsWith("https://docs.google.com/"); if (!$("sheet").hidden) $("sheet").href = data.sheet.open;
+  $("meta").textContent = `${data.rows.length} companies watched in South India. Updated ${new Date(data.updated).toLocaleString("en-IN", {day: "numeric", month: "short", hour: "numeric", minute: "2-digit"})}.`
+    + (data.failed ? ` ${data.failed} ${data.failed === 1 ? "source" : "sources"} failed in this update.` : "") + (data.sheet ? "" : " Your sheet was not reached in this update.");
 }
 function link(text, url) { const a = el("a", "", text); if (url.startsWith("https://")) a.href = url; a.target = "_blank"; a.rel = "noreferrer"; return a }
 const search = words => "https://www.google.com/search?q=" + encodeURIComponent(words);
@@ -315,13 +402,12 @@ function drawReport() {
 }
 async function refresh() {
   $("re").disabled = true; $("re").textContent = "Refreshing…";
-  try { await open_(pass); draw(); drawEvents(); drawReport() } catch { $("meta").textContent = "Could not refresh. Check your connection and try again." }
+  try { await open_(pass); draw(); drawEvents(); drawReport(); resend() } catch { $("meta").textContent = "Could not refresh. Check your connection and try again." }
   $("re").disabled = false; $("re").textContent = "Refresh";
 }
 function start() {
   setInterval(refresh, 30 * 60 * 1000);
-  for (const s of [...new Set(data.rows.flatMap(r => r.signals))].sort()) $("sig").add(new Option(s));
-  $("login").hidden = true; $("app").hidden = false; draw(); drawEvents(); drawReport(); sync();
+  $("login").hidden = true; $("app").hidden = false; draw(); drawEvents(); drawReport(); resend(); sync();
   if (["#events", "#report"].includes(location.hash)) show(location.hash.slice(1));
 }
 $("login").querySelector("form").onsubmit = async e => {
@@ -329,7 +415,10 @@ $("login").querySelector("form").onsubmit = async e => {
   try { await open_($("pw").value); $("pw").value = ""; start() } catch (x) { $("err").textContent = x.message }
 };
 $("re").onclick = refresh;
-for (const i of ["q", "sig", "st"]) $(i).oninput = draw;
+for (const i of ["q", "place", "sort"]) $(i).oninput = () => { limit = 15; draw() };
+$("st").oninput = () => { limit = 15; if ($("st").value !== "open") cat = "all"; draw() };
+$("due").lastChild.onclick = () => { $("st").value = "due"; $("st").oninput() };
+$("more").onclick = () => { limit += 15; draw() };
 for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt", "evSort"]) $(i).oninput = drawEvents;
 for (const i of ["rpDays", "rpCity"]) $(i).oninput = drawReport;
 $("tabSignals").onclick = () => show("signals");
@@ -347,7 +436,8 @@ function save(name, text, type) {
 const LEAD_COLS = ["priority", "score", "company", "signals", "why", "title", "source", "date", "url", "find_contact"];
 const EVENT_COLS = ["name", "score", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url", "status", "owner", "follow", "result", "notes"];
 const eventRows = list => list.map(e => ({...e, score: rate(e).points, status: evMarks[e.name] || "To decide", owner: planOf(e).owner, follow: planOf(e).follow, result: planOf(e).result, notes: planOf(e).note}));
-$("csv").onclick = () => download("buying-signals.csv", LEAD_COLS, shown());
+$("csv").onclick = () => download("buying-signals.csv", ["company", "status", "follow_up", "message", "places", ...LEAD_COLS.filter(c => c !== "company")],
+  shown().map(r => ({...r, status: marks[id(r)] || "To review", follow_up: r.follow, message: r.sheet?.line, places: (r.places || []).join(", ")})));
 $("evCsv").onclick = () => download("south-india-events.csv", EVENT_COLS, eventRows(shownEvents()));
 $("rpEvents").onclick = () => download("events-report.csv", EVENT_COLS, eventRows(byScore(inReport())));
 $("rpLeads").onclick = () => download("companies-report.csv", LEAD_COLS, leads());

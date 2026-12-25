@@ -55,10 +55,11 @@ class T(unittest.TestCase):
     def test_strength(self):
         self.assertEqual(s.people("Acme to hire over 1,200 new employees in 2027"), 1200)
         self.assertEqual(s.people("Acme raises $300 people say"), 0)
-        row = lambda signal, points: {"company": "Acme", "signal": signal, "score": points, "title": signal,
+        row = lambda signal, points: {"company": "Acme", "signal": signal, "score": points, "title": signal + " in Kochi",
                                       "why": signal, "date": NOW.isoformat()}
         one, = s.by_company([row("Hiring", 75), row("Funding", 60), row("Funding", 60) | {"company": CFG["score"]["skip"][0]}], CFG)
         self.assertEqual((one["score"], one["signals"], one["priority"]), (85, ["Hiring", "Funding"], "B"))
+        self.assertEqual(one["places"], ["Kochi"])
 
     def test_new_signals(self):
         signal = {x["name"]: x for x in CFG["signal"]}
@@ -81,7 +82,15 @@ class T(unittest.TestCase):
         self.assertEqual([r["signals"] for r in out], [["Hiring 100+"], ["Hiring"]])
 
     def test_sheet_address(self):
-        self.assertIn("not a Google", s.send_to_sheet([], "https://example.com/"))
+        self.assertIn("not a Google", s.send_to_sheet([], "https://example.com/")[0])
+
+    def test_add_sheet(self):
+        rows = s.add_sheet([{"company": ""}, {"company": "Acme"}], {"rows": [{"status": "Contacted"}], "kept": [{"company": "Bolt", "signals": ["Merger"]}]})
+        self.assertEqual([r.get("sheet") for r in rows], [None, {"status": "Contacted"}, None])
+        self.assertEqual((rows[2]["company"], rows[2]["signals"], rows[2]["places"]), ("Bolt", ["Merger"], []))
+
+    def test_places(self):
+        self.assertEqual(s.places("Bangalore and Bengaluru, then Vizag", CFG["market"]), ["Bengaluru", "Visakhapatnam"])
 
     def test_tidy(self):
         import discover
@@ -98,6 +107,7 @@ class T(unittest.TestCase):
         finally:
             s.get = real
         self.assertEqual(row["title"], "Acme opened 2 roles in South India: SDR")
+        self.assertEqual(sorted(row["places"]), ["Chennai", "Kochi"])
 
 
 unittest.main()

@@ -12,6 +12,8 @@ inside = ["Bengaluru", "Bangalore", "Karnataka", "Mysuru", "Mysore", "Mangaluru"
           "Coimbatore", "Hosur", "Madurai", "Tiruchirappalli", "Trichy", "Hyderabad", "Telangana", "Andhra",
           "Andhra Pradesh", "Visakhapatnam", "Vizag", "Vijayawada", "Kerala", "Kochi", "Thiruvananthapuram", "Trivandrum",
           "Kozhikode", "Puducherry", "South India"]
+# Other spellings, shown under one name.
+same = { Bangalore = "Bengaluru", Mysore = "Mysuru", Trichy = "Tiruchirappalli", Vizag = "Visakhapatnam", Trivandrum = "Thiruvananthapuram", Andhra = "Andhra Pradesh" }
 # Headlines naming one of these, and none of the places above, are dropped.
 outside = ["Mumbai", "Navi Mumbai", "Pune", "Nagpur", "Maharashtra", "Delhi", "Noida", "Gurugram", "Gurgaon", "Haryana",
            "Jaipur", "Rajasthan", "Ahmedabad", "Gujarat", "Surat", "Kolkata", "Lucknow", "Uttar Pradesh", "Indore", "Bhopal",
