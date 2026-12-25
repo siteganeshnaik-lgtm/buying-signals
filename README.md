@@ -23,8 +23,15 @@ Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's ow
 - Companies' own public job boards: those in `config.toml` plus those in `boards.json`.
 - On the 1st and 15th of each month, `discover.py` checks about 4,000 boards and rewrites `boards.json` with the companies hiring most in the region. It starts from the [StoreSignal ATS job boards directory](https://github.com/storesignalhq/ats-job-boards), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); only a filtered selection is kept here.
 
-## Events
-After you sign in, the Events button lists upcoming expos, trade fairs and HR meetups in South India. The list is in `events.json`, which a scheduled Claude task outside GitHub refreshes about every 3 days. Past events disappear by themselves, and events added in the last 14 days are marked New. In a public repository anyone can read `events.json`, so keep private notes out of it.
+## Events and Report
+After you sign in, **Events** lists upcoming expos, trade fairs and HR meetups in South India.
+- The checked list is in `events.json`. A scheduled Claude task outside GitHub refreshes it about every 3 days. Past events disappear by themselves, and events added in the last 14 days are marked New.
+- `event_news.py` also looks for newly announced events in Google News headlines on every update. These appear as "Just spotted in the news" and are not checked.
+- The score is a simple points guide: type of audience, how well checked the event is, timing, and companies with signals in the same city. "Plan this visit" shows the points, next steps, other events for the same trip and date clashes.
+
+**Report** sums up the best events, trips, companies and next steps for the period you choose, with PDF, Excel and calendar downloads.
+
+In a public repository anyone can read `events.json`, so keep private notes out of it.
 
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.

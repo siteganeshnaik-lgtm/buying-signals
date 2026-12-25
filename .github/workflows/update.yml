@@ -16,6 +16,7 @@ jobs:
         with: { python-version: "3.13" }
       - run: pip install "cryptography>=44"
       - run: python tests/test_signals.py
+      - run: python tests/test_event_news.py
       - run: python tests/test_events.py
         continue-on-error: true   # a bad events edit must not stop the signals
       - run: python signals.py

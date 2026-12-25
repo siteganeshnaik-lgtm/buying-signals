@@ -313,13 +313,22 @@ def write_csv(rows, path):
         w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in (", ".join(v) if isinstance(v, list) else v for v in r.values())] for r in rows])
 
 
-def load_events(path="events.json"):
-    """The hand-checked events list, or None if it is missing or broken, so signals still publish."""
+def load_events(path="events.json", now=None):
+    """The checked events list plus fresh leads from the news. Trouble here never stops the signals."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as err:
+        events = json.loads(Path(path).read_text(encoding="utf-8"))
+        checked = events["events"]
+    except (OSError, ValueError, KeyError, TypeError) as err:
         print(f"::warning::Events not included: {type(err).__name__}")
         return None
+    if now:
+        try:
+            import event_news
+            events["news"], failed = event_news.find(checked, now)
+            print(f"{len(checked)} events, {len(events['news'])} more spotted in the news, {failed} event searches failed")
+        except Exception as err:
+            print(f"::warning::Event news not included: {type(err).__name__}")
+    return events
 
 
 def encrypt(data, password):
@@ -355,7 +364,7 @@ def main():
     site = Path("site")
     site.mkdir(exist_ok=True)
     shutil.copy("web/index.html", site)
-    payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows, "events": load_events()}
+    payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows, "events": load_events(now=now)}
     (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
     if sheet := os.environ.get("SHEET_WEBHOOK", "").strip():
         problem = send_to_sheet(rows, sheet)
