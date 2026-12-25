@@ -1,0 +1,8 @@
+{
+  // Publishes the finished page in site/ to Cloudflare. The workflow "Update signals" runs it.
+  "name": "buying-signals",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./site" },
+  "workers_dev": true,
+  "preview_urls": false
+}

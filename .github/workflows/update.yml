@@ -1,6 +1,6 @@
 name: Update signals
 on:
-  schedule: [{ cron: "11,41 * * * *" }]   # every 30 minutes; GitHub may start it a few minutes late
+  schedule: [{ cron: "11 * * * *" }]   # once an hour, to stay inside the free minutes of a private repository
   workflow_dispatch:
   push: { branches: [main] }
 permissions: { contents: read, pages: write, id-token: write }
@@ -25,6 +25,13 @@ jobs:
       - run: python signals.py
         env: { SITE_PASSWORD: "${{ secrets.SITE_PASSWORD }}", SHEET_WEBHOOK: "${{ secrets.SHEET_WEBHOOK }}" }
       - run: cp web/events.html site/
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: Publish to Cloudflare
+        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: 7256b18c2a9c2a6de6a732affafb71df }
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::CLOUDFLARE_API_TOKEN is not set, so Cloudflare was skipped"; exit 0; fi
+          WRANGLER_SEND_METRICS=false npx --yes wrangler@4.177.0 deploy
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
       - id: deploy
