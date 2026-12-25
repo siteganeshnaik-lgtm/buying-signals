@@ -47,6 +47,8 @@ def main():
         key = json.loads(SECRETS.read_text())["INGEST_KEY"]
         answer = send(PAYLOAD.read_bytes(), key)
         print("App updated:", answer.get("skipped") or f"{answer.get('companies')} companies, {answer.get('added')} new")
+        if "looked_up" in answer:
+            print(f"Websites: {answer['looked_up']} companies looked up, {answer['sites_read']} sites read, {answer['with_contact']} with an email or phone, {answer['with_person']} with a named person")
         if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
             try:
                 answer = post(b'{"check_ai": true}', key)

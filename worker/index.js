@@ -599,7 +599,9 @@ export class Store extends DurableObject {
       this.set("sheetMissed", !sent.sheet);
     });
     this.ctx.waitUntil((async () => { for (const l of this.all("SELECT id FROM leads WHERE pending = 1 LIMIT 15")) await this.toSheet(l.id); await this.sortOut(); if (!this.get("findAt")) this.set("findAt", now + MIN); await this.wake() })());
-    return json({ok: true, companies: rows.length, added});
+    const looked = this.all("SELECT data FROM found").map(f => JSON.parse(f.data));
+    // Counts only, because the log of a public repository is public.
+    return json({ok: true, companies: rows.length, added, looked_up: looked.length, sites_read: looked.filter(f => f.site).length, with_contact: looked.filter(f => f.emails.length || f.phones.length).length, with_person: looked.filter(f => f.people?.length).length});
   }
 
   // ---- Admin settings
