@@ -29,7 +29,7 @@ function passwordForm(label, press, save, twice) {
 }
 function askPassword(set, message) {
   const after = path => async p => { await api(path, {proof: p}); say(""); await drawSettings() };
-  $("setOut").replaceChildren(...(set ? [el("p", "", "Only the admin can open the settings."), passwordForm("Admin password", "Open settings", after("/admin/unlock"))]
+  const card = el("section", "card", ""); $("setOut").replaceChildren(card); card.append(...(set ? [el("p", "", "Only the admin can open the settings."), passwordForm("Admin password", "Open settings", after("/admin/unlock"))]
     : [el("p", "", "Choose an admin password. Whoever has it can change these settings, so keep it to yourself and make it different from the app password."), passwordForm("New admin password, at least 10 characters", "Save", after("/admin/setup"), true)]));
   say(message || "");
 }
@@ -39,8 +39,8 @@ const tick = (text, on) => { const l = el("label", "", ""), x = el("input", "", 
 const sure = (question, go) => () => { if (confirm(question)) go() };
 
 function drawPanel() {
-  const s = state, out = [], base = location.origin + "/api/v1";
-  const part = (title, ...items) => out.push(el("h2", "", title), ...items);
+  const s = state, out = [], base = location.origin + "/api/v1"; let card;
+  const part = (title, ...items) => { card = el("section", "card", ""); card.append(el("h2", "", title), ...items); out.push(card) };
   if (once) out.push(el("p", "hot", once.text), copyLine(once.label, once.value));
 
   const [box, choice] = field("Sign people out automatically", "select", s.settings.logout, () => act("/settings", {logout: +choice.value}, "Auto logout saved for everyone.").then(() => { logoutAfter = state?.settings.logout ?? logoutAfter }), s.choices.map(c => [c, LOGOUT_TEXT[c]]));
@@ -48,7 +48,7 @@ function drawPanel() {
   part("Auto logout", el("p", "soft", "A refresh never signs anyone out. This time counts from the last tap, click, scroll or key press."), box);
 
   part(`Signed-in devices (${s.sessions.length})`, listOf(s.sessions.map(d => [device(d.agent) + (d.here ? " (this one)" : ""), [`Last used ${ago(d.seen)}. Signed in ${ago(d.made)}.`], d.here ? [] : [button("Sign out", () => act("/signout", {id: d.id}, "That device is signed out."))]]), ""));
-  if (s.sessions.length > 1) { const p = el("div", "acts", ""); p.append(button("Sign out all other devices", sure("Sign out every device except this one?", () => act("/signout", {}, "All other devices are signed out.")))); out.push(p) }
+  if (s.sessions.length > 1) { const p = el("div", "acts", ""); p.append(button("Sign out all other devices", sure("Sign out every device except this one?", () => act("/signout", {}, "All other devices are signed out.")))); card.append(p) }
 
   // What the AI helper knows
   const abForm = el("form", "grid", ""), [abBox, ab] = field("What you sell, to whom, and what makes you different. Leave prices out if staff should not send them.", "textarea", s.about, () => {}); ab.maxLength = 2000; abBox.classList.add("wide"); abForm.append(abBox, el("button", "main", "Save"));
@@ -57,7 +57,7 @@ function drawPanel() {
 
   // GiftFlow
   const gfForm = el("form", "bar", ""), [gfBox, gf] = field("Lead address from GiftFlow", "input", "", () => {}); gf.type = "url"; gf.required = true; gf.autocomplete = "off"; gfForm.append(gfBox, el("button", "main", "Connect"));
-  gfForm.onsubmit = e => { e.preventDefault(); act("/giftflow", {url: gf.value}, "GiftFlow is connected. Open a company under Buying signals to send it.").then(async ok => { if (ok) { await load().catch(() => {}); draw(); drawReport(); drawEvents() } }) };
+  gfForm.onsubmit = e => { e.preventDefault(); act("/giftflow", {url: gf.value}, "GiftFlow is connected. Open Leads to send a company.").then(async ok => { if (ok) { await load().catch(() => {}); draw(); drawReport(); drawEvents() } }) };
   const gfOff = el("div", "acts", ""); gfOff.append(button("Disconnect", sure("Disconnect GiftFlow? Leads already sent stay there.", () => act("/giftflow", {}, "GiftFlow is disconnected.").then(() => { data.giftflow = null; draw(); drawReport(); drawEvents() }))));
   part("GiftFlow", el("p", "soft", s.giftflow ? `Connected to ${s.giftflow}. Companies and people met now have a “Send to GiftFlow” button.` : "In GiftFlow, open Settings, then Connections. Copy the address under “Website, JustDial and Sulekha” and paste it here."), s.giftflow ? gfOff : gfForm);
 
@@ -74,7 +74,7 @@ function drawPanel() {
     el("p", "", "Only what changed since your last pull:"), pre(`${base}/leads?updated_since=2026-12-25T00:00:00Z`),
     el("p", "", "Also available: status, signal, place, search and has_contact as filters, and format=csv for a spreadsheet. A key that may change statuses can send:"), pre(`curl -X PATCH -H "X-API-Key: YOUR_KEY" -H "Content-Type: application/json" -d '{"status":"Contacted"}' "${base}/leads/LEAD_ID"`),
     copyLine("Full description, which Postman, Make and n8n can import:", base + "/openapi.json"));
-  out.push(help);
+  card.append(help);
 
   // Webhooks
   const hookForm = el("form", "grid", ""), [b1, hName] = field("Name, such as HubSpot through Zapier", "input", "", () => {}), [b2, url] = field("Web address to send to (https://…)", "input", "", () => {}), [b3, auth] = field("Authorization header, if the CRM asks for one", "input", "", () => {});

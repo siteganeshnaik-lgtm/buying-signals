@@ -39,7 +39,7 @@ function advice(r) {
 }
 
 function writer(r) {
-  const box = el("div", "", ""), b = button("Write a message with AI", () => {
+  const box = el("div", "", ""), b = button("Write message", () => {
     const form = el("form", "bar", ""), pick = (label, list) => { const [f, x] = field(label, "select", "", () => {}, list); x.selectedIndex = 0; form.append(f); return x };
     const kind = pick("What to write", [["whatsapp", "WhatsApp message"], ["email", "Email"], ["linkedin", "LinkedIn note"], ["call", "Phone call plan"], ["ideas", "Gift ideas for them"]]), language = pick("Language", ["English", "Tamil", "Kannada", "Telugu", "Malayalam", "Hindi"].map(l => [l, l]));
     const go = el("button", "main", "Write"), said = el("p", "", ""), out = el("div", "", ""); said.setAttribute("role", "status"); form.append(go);
@@ -54,7 +54,7 @@ function writer(r) {
     };
     box.replaceChildren(form, said, out); kind.focus();
   });
-  box.append(b); return box;
+  b.className = "lead"; box.append(b); return box;
 }
 
 function focusOn(label, rows) {
@@ -72,17 +72,18 @@ function drawToday() {
   const count = {}, picks = []; for (const r of strongest(open)) { const s = r.sector || ""; if ((count[s] = (count[s] || 0) + 1) <= 2) picks.push(r); if (picks.length === 10) break }
   fill("tdList", picks); $("tdList").hidden = !picks.length; $("tdNone").hidden = !!picks.length;
   const due = data.rows.filter(isDue), met = late();
-  $("tdMeta").textContent = [new Date().toLocaleDateString("en-IN", {weekday: "long", day: "numeric", month: "long"}), many(open.length, "company", "companies") + " not contacted yet", many(due.length + met.length, "follow-up", "follow-ups") + " due"].join(" · ");
-  const acts = el("div", "acts", "");
-  if (due.length) acts.append(button(many(due.length, "company", "companies") + " to follow up", showDue));
-  if (met.length) acts.append(button(many(met.length, "person", "people") + " to follow up", () => show("report")));
-  $("tdDue").replaceChildren(acts);
+  $("tdMeta").textContent = new Date().toLocaleDateString("en-IN", {weekday: "long", day: "numeric", month: "long"});
+  const tile = (n, text, act, alert) => { const b = button("", act); b.append(el("b", "", n), text); if (alert && n) b.className = "alert"; return b };
+  const see = st => () => { only = null; for (const i of ["q", "sector", "place"]) $(i).value = ""; $("st").value = st; cat = "all"; limit = 15; draw(); show("signals") }, having = (...s) => data.rows.filter(r => s.includes(marks[id(r)])).length;
+  $("tdStats").replaceChildren(tile(open.length, "not contacted yet", see("open")), met.length && !due.length ? tile(met.length, "people to follow up", () => show("report"), true) : tile(due.length, "follow-ups due", showDue, true), tile(having(...ACTIVE), "in progress", see("active")), tile(having("Won"), "won", see("closed")));
+  if (met.length && due.length) $("tdStats").children[1].append(` (and ${many(met.length, "person", "people")} in Report)`);
+  if (due.length + met.length) $("tabToday").dataset.n = due.length + met.length; else delete $("tabToday").dataset.n;
 
   const now = today(), soon = DATES.map(([d, name, lead, sectors, states]) => ({name, on: day(d), start: add(day(d), -lead), rows: open.filter(r => (!sectors || sectors.includes(r.sector)) && inState(r, states)), sectors, states}))
-    .filter(x => x.on >= now && x.on - now < 130 * 864e5).slice(0, 7);
+    .filter(x => x.on >= now && x.on - now < 130 * 864e5).slice(0, 5);
   $("tdDates").replaceChildren(...soon.map(x => {
-    const left = Math.round((x.on - now) / 864e5), who = [x.sectors?.join(", "), x.states?.join(", ")].filter(Boolean).join(" in ") || "All kinds of companies";
-    return li(`${x.name}, ${short(x.on)}`, [left < 10 ? `${many(left, "day", "days")} left: only small, ready-made orders are realistic.` : x.start <= now ? `Start now. ${left} days left.` : `Start on ${short(x.start)}. ${left} days left.`, who + "."],
+    const left = Math.round((x.on - now) / 864e5), who = [x.sectors?.join(", "), x.states?.join(", ")].filter(Boolean).join(" in ");
+    return li(`${x.name}, ${short(x.on)}`, [left < 10 ? `${many(left, "day", "days")} left: only small, ready-made orders are realistic.` : x.start <= now ? `Start now. ${left} days left.` : `Start on ${short(x.start)}. ${left} days left.`, who && who + "."],
       x.rows.length ? button(`Show ${many(x.rows.length, "company", "companies")}`, () => focusOn(`${x.name}, companies not contacted yet`, x.rows)) : null);
   }));
 
@@ -90,7 +91,8 @@ function drawToday() {
   const table = el("table", "", ""), tr = (cells, tag) => { const row = el("tr", "", ""); row.append(...cells.map(c => el(tag, "", c))); return row };
   const lines = Object.entries(total).sort((a, b) => b[1].found - a[1].found), sum = lines.reduce((s, [, t]) => { for (const k in s) s[k] += t[k]; return s }, {found: 0, contacted: 0, talking: 0, won: 0});
   const cells = (name, t) => [name, t.found, t.contacted, (t.found ? Math.round(100 * t.contacted / t.found) : 0) + "%", t.talking, t.won];
-  table.append(tr(["Type", "Found", "Contacted", "Reached", "In talks", "Won"], "th"), ...lines.map(([n, t]) => tr(cells(n, t), "td")), tr(cells("All", sum), "th")); $("tdReach").replaceChildren(table);
+  const bar = row => { const td = row.children[3], m = el("meter", "", ""); m.max = 100; m.value = parseInt(td.textContent); m.ariaHidden = "true"; td.prepend(m); return row };
+  table.append(tr(["Type", "Found", "Contacted", "Reached", "In talks", "Won"], "th"), ...lines.map(([n, t]) => bar(tr(cells(n, t), "td"))), bar(tr(cells("All", sum), "th"))); $("tdReach").replaceChildren(table);
   const gaps = (data.market || []).filter(m => m.place && m.sector !== "Other companies" && m.found - m.contacted >= 2 && m.contacted / m.found < .25).map(m => ({...m, rows: open.filter(r => r.sector === m.sector && r.places?.[0] === m.place)}))
     .filter(m => m.rows.length).sort((a, b) => b.rows.reduce((n, r) => n + r.score, 0) - a.rows.reduce((n, r) => n + r.score, 0));
   const seen = {}, shownGaps = gaps.filter(m => (seen[m.sector] = (seen[m.sector] || 0) + 1) <= 2).slice(0, 6);
@@ -101,3 +103,4 @@ $("askForm").onsubmit = async e => {
   try { out.textContent = (await api("/ask", {question: $("askQ").value})).text + "\n\nAI can make mistakes. Check a company before you contact it." } catch (x) { out.textContent = x.status ? x.message : "The server could not be reached. Try again." }
   b.disabled = false;
 };
+for (const q of ["Which hospitals should I call first?", "Who is opening an office in Chennai?", "What should I do this week?"]) $("askTry").append(button(q, () => { $("askQ").value = q; $("askForm").requestSubmit() }));
