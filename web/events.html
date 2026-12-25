@@ -62,6 +62,7 @@ function shown() {
 function row(e) {
   const li = el("li", "", ""), left = el("div", "", ""), mid = el("div", "", ""), s = el("select", "", "");
   left.append(el("div", "when", when(e)));
+  if (e.added && today() - day(e.added) < 14 * 864e5) left.append(el("div", "soft tag", "New"));
   if (e.fit === "High") left.append(el("div", "soft tag", "High priority"));
   mid.append(el("div", "name", e.name), el("p", "", [e.city, e.venue].filter(Boolean).join(", ")), el("p", "soft", "Who will be there: " + e.who + "."));
   if (e.organiser || e.contact) mid.append(el("p", "soft", (e.organiser ? "Organiser: " : "Contact: ") + [e.organiser, e.contact].filter(Boolean).join(" · ")));

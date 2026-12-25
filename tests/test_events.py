@@ -17,6 +17,8 @@ for e in events:
         assert date.fromisoformat(e["start"]) <= date.fromisoformat(e["end"]), e["name"]
     elif e["start"]:
         date.fromisoformat(e["start"] + "-01")  # only the month is known
+    if e.get("added"):
+        date.fromisoformat(e["added"])
     if e["official"]:
         assert e["end"], e["name"] + " is marked official but has no exact date"
 print(len(events), "events OK")
