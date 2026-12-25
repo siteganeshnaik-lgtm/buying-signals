@@ -72,10 +72,11 @@ async function mark(r, s, undo) {
   settle(); draw(); drawReport();
   if (focus && document.activeElement === document.body) ([...$("list").querySelectorAll("details")].find(d => d.dataset.id === focus)?.closest("li").querySelector("select") || $("list").querySelector("select"))?.focus();
   const name = r.company || "This lead", text = undo ? `${name} is back to ${s || "To review"}.` : `${name}: ${s || "To review"}.`;
-  const tell = more => tellAll(text + more, undo ? null : () => mark(r, before, true));
+  const tell = more => tellAll(text + more, undo ? null : () => mark(r, before, true), undo || !r.id ? null : {text: ["Quoted", "Won"].includes(s) && !r.own?.value ? "Add order value" : ACTIVE.includes(s) && !(r.own?.name || r.sheet?.phone) ? "Add contact" : "Open", act: () => openLead(r, ["Quoted", "Won"].includes(s) ? "value" : "name")});
   tell(" Saving…");
   const a = await push(r);
   if (marks[id(r)] !== s) return;
+  if (a && s === "Contacted" && me && !r.own?.owner) saveLead(r, {set: {owner: me}}).then(() => { draw(); drawReport() }).catch(() => {});
   settle(); draw(); drawReport();
   tell(!a ? " Saved on this computer. It will be sent when the server can be reached." : (a.sheet === false ? " Saved. Your sheet could not be reached, so it will be updated within the hour." : " Saved.")
     + (s === "Contacted" && a.follow ? ` Follow up on ${short(day(a.follow))}.` : ""));
@@ -96,13 +97,23 @@ const inCat = (r, c) => c === "all" || (c === "best" ? r.priority === "A" : c.st
 // Earlier kinds of news about a company. A bigger or smaller hiring wave is still the same kind.
 const kindOf = s => s.replace(/ 100\+$/, "");
 const earlier = r => (r.history || []).filter((h, i, all) => !r.signals.some(s => kindOf(s) === kindOf(h.signal)) && all.findIndex(o => kindOf(o.signal) === kindOf(h.signal)) === i);
-const isDue = r => ACTIVE.includes(marks[id(r)]) && !!r.follow && r.follow <= iso(today());
+const isDue = r => [...ACTIVE, "Won"].includes(marks[id(r)]) && !!r.follow && r.follow <= iso(today()) || isLow(r);
+// A client whose kits we store is running out.
+const isLow = r => marks[id(r)] === "Won" && Number.isFinite(r.own?.stock) && Number.isFinite(r.own?.low) && r.own.stock <= r.own.low;
+// Money the Indian way: 1200000 is ₹12 lakh. People may type 12L, 1.5 cr or 12,00,000.
+const rupees = n => n >= 1e7 ? `₹${+(n / 1e7).toFixed(2)} crore` : n >= 1e5 ? `₹${+(n / 1e5).toFixed(2)} lakh` : "₹" + Math.round(n).toLocaleString("en-IN");
+function amount(s) {
+  const m = /^(?:₹|rs\.?|inr)?\s*([\d,]*\.?\d+)\s*(k|l|lac|lacs|lakh|lakhs|cr|crore|crores)?\s*$/i.exec(s.trim()); if (!s.trim()) return null; if (!m) return NaN;
+  const unit = (m[2] || "").toLowerCase(); return Math.round(+m[1].replace(/,/g, "") * (unit === "k" ? 1e3 : unit.startsWith("l") ? 1e5 : unit.startsWith("c") ? 1e7 : 1));
+}
+// The number for tel: and wa.me links. Ten digits is an Indian number without its country code.
+const dial = p => { const d = (p || "").replace(/\D/g, "").replace(/^0+/, ""); return d.length === 10 ? "91" + d : d.length > 10 ? d : "" };
 let only = null;   // a set of companies chosen on the Today page: {label, ids}
 // Everything the search, type, place and status filters allow, before a category is chosen.
 function matching() {
   const q = $("q").value.trim().toLowerCase(), st = $("st").value, place = $("place").value;
   return data.rows.filter(r => { const m = marks[id(r)];
-    return (r.company + " " + r.title).toLowerCase().includes(q) && (!only || only.ids.has(id(r))) && (!$("sector").value || r.sector === $("sector").value) && (!place || (r.places || []).includes(place))
+    return [r.company, r.title, r.own?.name, r.sheet?.phone].join(" ").toLowerCase().includes(q) && (!only || only.ids.has(id(r))) && (!$("sector").value || r.sector === $("sector").value) && (!place || (r.places || []).includes(place)) && (!$("own").value || r.own?.owner === $("own").value)
       && (!st || (st === "open" ? !m : st === "due" ? isDue(r) : st === "active" ? ACTIVE.includes(m) : st === "closed" ? ["Won", "Lost"].includes(m) : m === st)) });
 }
 function shown() {
@@ -129,6 +140,51 @@ function giftflow(kind, key, start) {
   });
   box.append(b); return box;
 }
+// ---- What the team adds to a company: contact, owner, value and notes
+async function saveLead(r, change) {
+  const a = await api("/lead", {id: r.id, by: me, ...change}); r.own = a.own;
+  for (const [k, f] of [["phone", "phone"], ["email", "email"], ["person", "linkedin"]]) if (a.own[f]) (r.sheet ||= {})[k] = a.own[f];
+}
+function contactFields(form, own, extra) {
+  const at = {}; for (const [k, label, type, most] of [["name", "Contact name", "text", 100], ["role", "Job title", "text", 100], ["phone", "Phone or WhatsApp", "tel", 40], ["email", "Email", "email", 200], ["linkedin", "LinkedIn address", "url", 300], ...extra]) {
+    const [box, x] = field(label, "input", own[k] ?? "", () => {}); x.type = type; x.maxLength = most; at[k] = x; form.append(box);
+  }
+  return at;
+}
+function editor(r) {
+  const box = el("div", "", ""), b = button(r.own?.name || r.sheet?.phone || r.sheet?.email ? "Edit" : "Add contact", () => {
+    const own = r.own || {}, won = marks[id(r)] === "Won";
+    const form = el("form", "grid", ""), at = contactFields(form, {...own, phone: own.phone || r.sheet?.phone, email: own.email || r.sheet?.email, linkedin: own.linkedin || r.sheet?.person}, []), said = el("p", "wide", "");
+    const [ownerBox, owner] = field("Owner", "select", own.owner, () => {}, [["", names().length ? "Nobody yet" : "Add your team in Report"], ...names().map(n => [n, n])]);
+    const [valueBox, value] = field("Order value, such as 12L", "input", own.value ? rupees(own.value).replace("₹", "") : "", () => {}); at.value = value; at.owner = owner; form.append(ownerBox, valueBox);
+    if (won) for (const [k, label] of [["stock", "Kits we hold for them"], ["low", "Tell me when only this many are left"]]) { const [f, x] = field(label, "input", own[k] ?? "", () => {}); x.type = "number"; x.min = 0; at[k] = x; form.append(f) }
+    const [noteBox, note] = field("Add a note", "textarea", "", () => {}); note.maxLength = 1000; noteBox.classList.add("wide"); form.append(noteBox);
+    const acts = el("div", "acts wide", ""), go = el("button", "main", "Save"); said.setAttribute("role", "status"); acts.append(go, button("Cancel", () => { box.replaceChildren(b); b.focus() }), said); form.append(acts);
+    form.onsubmit = async e => {
+      e.preventDefault(); const money = amount(value.value); if (Number.isNaN(money)) { said.textContent = "Type the value like 12L, 1.5 cr or 1200000."; value.focus(); return }
+      const set = {value: money, owner: owner.value}; for (const k of ["name", "role", "phone", "email", "linkedin"]) set[k] = at[k].value.trim();
+      if (won) for (const k of ["stock", "low"]) set[k] = at[k].value === "" ? null : +at[k].value;
+      go.disabled = true; said.textContent = "Saving…";
+      try { await saveLead(r, {set, note: note.value}); box.replaceChildren(); draw(); drawReport(); tellAll(`${r.company}: saved.`) } catch (x) { said.textContent = x.status ? x.message : "The server could not be reached. Try again."; go.disabled = false }
+    };
+    box.at = at; box.replaceChildren(form); at.name.focus();
+  });
+  box.append(b); return box;
+}
+/** Show one company on the Leads page with its form open. */
+function openLead(r, focus) {
+  only = {label: r.company, ids: new Set([id(r)])}; cat = "all"; for (const i of ["q", "sector", "place", "own", "st"]) $(i).value = "";
+  show("signals"); draw(); scrollTo(0, 0); $("said").hidden = true;
+  const box = $("list").querySelector(".edit"); box?.querySelector("button:only-child")?.click(); if (focus) box?.at?.[focus]?.focus();
+}
+// "Did you send it?" after WhatsApp or email was opened.
+const sentAsk = r => marks[id(r)] ? null : tellAll("Did you send it?", null, {text: "Yes, mark as contacted", act: () => mark(r, "Contacted")});
+function sendButtons(r, text) {
+  const out = [], go = (label, href) => { const a = el("a", "", label); a.href = href(); a.target = "_blank"; a.rel = "noreferrer"; a.onclick = () => { a.href = href(); sentAsk(r) }; out.push(a) }, mail = (r.sheet?.email || "").match(/^[^\s@?&]+@[^\s@?&]+$/)?.[0] || "";
+  go(dial(r.sheet?.phone) ? "Open in WhatsApp" : "Open in WhatsApp and choose a contact", () => `https://wa.me/${dial(r.sheet?.phone)}?text=${encodeURIComponent(text().replace(/^\s*subject\s*:.*\n+/i, ""))}`);
+  go("Open in email", () => { const m = /^\s*subject\s*:\s*(.+)\n+([\s\S]*)$/i.exec(text()); return `mailto:${encodeURIComponent(mail).replace("%40", "@")}?subject=${encodeURIComponent(m ? m[1].trim() : "A gifting idea for " + r.company)}&body=${encodeURIComponent(m ? m[2] : text())}` });
+  return out;
+}
 let fresh = new Set();
 // Puts companies in a list and keeps the opened ones open.
 function fill(where, rows) {
@@ -137,7 +193,7 @@ function fill(where, rows) {
 }
 // A line at the top of the page, for example after a status was saved.
 let quiet;
-function tellAll(text, undo) { clearTimeout(quiet); quiet = setTimeout(() => { $("said").hidden = true }, 12e3); $("said").hidden = false; $("said").firstChild.textContent = text; $("said").lastChild.hidden = !undo; $("said").lastChild.onclick = undo || null }
+function tellAll(text, undo, next) { $("saidNext").hidden = !next; if (next) { $("saidNext").textContent = next.text; $("saidNext").onclick = next.act } clearTimeout(quiet); quiet = setTimeout(() => { $("said").hidden = true }, 12e3); $("said").hidden = false; $("said").firstChild.textContent = text; $("said").lastChild.hidden = !undo; $("said").lastChild.onclick = undo || null }
 // Forms being filled in, and messages just written, stay when the list is drawn again.
 const working = new Map();
 function keepForm(where, kind, r, make) {
@@ -154,31 +210,42 @@ function lead(r, where) {
   for (const x of r.signals) if (x !== cat) pill(x);
   mid.append(head, el("p", "", [r.early ? r.why.replace(", not open yet", "") : r.why, r.size && !r.why.includes(r.size) && "Size in the news: " + r.size].filter(Boolean).join(". ") + (r.why ? "." : "")));
   if (!status && advice(r)) mid.append(el("p", "soft", advice(r)));
-  if (ACTIVE.includes(status)) {
-    if (r.follow) mid.append(el("p", isDue(r) ? "hot" : "soft", (isDue(r) ? "Follow-up due since " : "Follow up on ") + short(day(r.follow)) + "."));
+  if (ACTIVE.includes(status) || status === "Won") {
+    if (r.follow && status === "Won") mid.append(el("p", r.follow <= iso(today()) ? "hot" : "soft", (r.follow <= iso(today()) ? "Ask for the next order. Due since " : "Ask for the next order on ") + short(day(r.follow)) + "."));
+    else if (r.follow) mid.append(el("p", isDue(r) ? "hot" : "soft", (isDue(r) ? "Follow-up due since " : "Follow up on ") + short(day(r.follow)) + "."));
     const acts = el("div", "acts", ""), set = async follow => {
       try { const a = await api("/follow", {id: r.id, follow}); r.follow = a.follow; draw(); drawReport(); tellAll(r.follow ? `${r.company}: follow up on ${short(day(r.follow))}.` : `${r.company}: no follow-up planned.`) }
       catch (x) { tellAll(x.status ? x.message : "The date was not saved. The server could not be reached.") }
     };
-    const date = dated("Next follow-up", r.follow, v => { if (v !== (r.follow || "") && (!v || v > "2020")) set(v) });
-    acts.append(date, button("In 3 days", () => set(iso(add(today(), 3)))), button("In a week", () => set(iso(add(today(), 7)))), ...(r.follow ? [button("No follow-up", () => set(""))] : [])); mid.append(acts);
+    const date = dated(status === "Won" ? "Next order: ask them on" : "Next follow-up", r.follow, v => { if (v !== (r.follow || "") && (!v || v > "2020")) set(v) });
+    acts.append(date, ...(status === "Won" ? [["In a month", 30], ["In 3 months", 90]] : [["In 3 days", 3], ["In a week", 7]]).map(([t, n]) => button(t, () => set(iso(add(today(), n))))), ...(r.follow ? [button("Clear date", () => set(""))] : [])); mid.append(acts);
   }
+  const own = r.own || {}, facts = [[own.name, own.role].filter(Boolean).join(", "), own.owner && "Owner: " + own.owner, own.value && rupees(own.value), status === "Won" && Number.isFinite(own.stock) && `${own.stock.toLocaleString("en-IN")} kits held`].filter(Boolean);
+  if (facts.length) mid.append(el("p", "tag", facts.join(" · ")));
+  if (isLow(r)) mid.append(el("p", "hot", `Only ${own.stock} kits left. Ask about the next batch.`));
+  if (own.notes?.length) mid.append(el("p", "soft", `${short(new Date(own.notes[0].at))}${own.notes[0].by ? ", " + own.notes[0].by : ""}: ${own.notes[0].text.slice(0, 160)}`));
   // What a person does next, always in sight. The rest is under Details.
   const acts = el("div", "acts", ""), go = (text, href) => { const a = el("a", "btn", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } acts.append(a) };
   if (r.company) acts.append(keepForm(where, "write", r, () => writer(r)));
-  if (phone) go("Call", "tel:" + phone);
+  if (r.company && r.id) { const e = keepForm(where, "edit", r, () => editor(r)); e.classList.add("edit"); acts.append(e) }
+  if (phone) go("Call", "tel:" + (dial(phone) ? "+" + dial(phone) : phone));
+  if (dial(phone)) go("WhatsApp", "https://wa.me/" + dial(phone));
   if (/^[^\s@]+@[^\s@]+$/.test(sheet.email || "")) go("Email", "mailto:" + encodeURIComponent(sheet.email).replace("%40", "@"));
   if ((sheet.person || "").startsWith("https://")) go("Contact on LinkedIn", sheet.person);
   else if ((r.find_contact || "").startsWith("https://")) go("Find contact", r.find_contact);
-  if (r.company) acts.append(keepForm(where, "giftflow", r, () => giftflow("lead", r.id, {company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")})));
+  if (r.company) acts.append(keepForm(where, "giftflow", r, () => giftflow("lead", r.id, {name: own.name, company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")})));
   const more = el("details", "soft", ""); more.append(el("summary", "", "Details"));
   if (sheet.line) {
     const box = el("div", "offer", ""), b = el("button", "", "Copy");
     b.onclick = async () => { try { await navigator.clipboard.writeText(sheet.line); b.textContent = "Copied" } catch { b.textContent = "Select the text to copy" } setTimeout(() => b.textContent = "Copy", 2500) };
-    box.append(el("p", "", sheet.line), b); more.append(el("p", "", "Ready first message:"), box);
+    box.append(el("p", "", sheet.line), b); const send = el("div", "acts", ""); send.append(...sendButtons(r, () => sheet.line)); more.append(el("p", "", "Ready first message:"), box, send);
   }
   const contact = [sheet.phone, sheet.email].filter(Boolean).join(" · "); if (contact) more.append(el("p", "", "Contact: " + contact));
-  if (sheet.notes) more.append(el("p", "", "Your note: " + sheet.notes));
+  if (own.notes?.length) {
+    const box = el("div", "notes", ""); box.append(...own.notes.map(n => { const p = el("p", "", `${short(new Date(n.at))}${n.by ? ", " + n.by : ""}: ${n.text}`); p.append(button("Delete", async () => { if (!confirm("Delete this note?")) return; try { await saveLead(r, {drop: n.at}); draw() } catch (x) { tellAll(x.status ? x.message : "The server could not be reached.") } })); return p }));
+    more.append(el("p", "", "Notes:"), box);
+  }
+  if (sheet.notes) more.append(el("p", "", "Note in your sheet: " + sheet.notes));
   if (r.title) { const p = el("p", "", "Source: "); p.append(link(r.title, r.url)); more.append(p) }
   const past = earlier(r);
   if (past.length) more.append(el("p", "", "Earlier: " + past.slice(0, 3).map(h => `${title(h.signal).toLowerCase()} in ${new Date(h.at).toLocaleDateString("en-IN", {month: "short", year: "numeric"})}`).join(", ") + "."));
@@ -212,6 +279,8 @@ function draw() {
   const have = [...$("place").options].map(o => o.value);
   for (const [p] of [...places].sort((a, b) => b[1] - a[1])) if (!have.includes(p)) $("place").add(new Option(p));
   for (const s of [...new Set(data.rows.map(r => r.sector).filter(Boolean))].sort()) if (![...$("sector").options].some(o => o.value === s)) $("sector").add(new Option(s));
+  for (const n of new Set([...names(), ...data.rows.map(r => r.own?.owner).filter(Boolean)])) if (![...$("own").options].some(o => o.value === n)) $("own").add(new Option(n));
+  $("own").hidden = $("own").options.length < 2;
   $("focus").hidden = !only; if (only) $("focus").firstChild.textContent = "Showing: " + only.label;
   fill("list", rows.slice(0, limit)); drawToday();
   $("list").hidden = !rows.length; $("none").hidden = !!rows.length;
@@ -397,13 +466,17 @@ function drawReport() {
     out.push(el("h2", "", title), ul) };
   const stats = el("div", "stats", "");
   for (const [n, label] of [[list.length, "events"], [list.filter(e => e.fit === "High").length, "high priority events"], [list.filter(e => e.kind === "HR and work").length, "HR and work events"],
-    [list.filter(e => evMarks[e.name] === "Going").length, "marked Going"], [leads().filter(r => r.priority === "A").length, "priority A companies"]]) {
+    [list.filter(e => evMarks[e.name] === "Going").length, "marked Going"], [leads().filter(r => r.priority === "A").length, "best leads"]]) {
     const d = el("div", "", ""); d.append(el("b", "", n), label); stats.append(d);
   }
   for (const [n, label] of [[people().length, "people met"], [late().length, "follow-ups due"], [Object.values(team.plans).filter(p => p.result === "Order or enquiry").length, "orders or enquiries"]]) {
     const d = el("div", "", ""); d.append(el("b", "", n), label); stats.append(d);
   }
   out.push(stats);
+  // Orders, from first contact to won.
+  const sum = rows => { const v = rows.reduce((n, r) => n + (r.own?.value || 0), 0); return v ? " · " + rupees(v) : "" }, stage = s => data.rows.filter(r => marks[id(r)] === s);
+  part("Orders in progress", ACTIVE.map(s => [s, stage(s)]).filter(([, rows]) => rows.length).map(([s, rows]) => [`${s}: ${many(rows.length, "company", "companies")}${sum(rows)}`, rows.slice(0, 12).map(r => r.company + (r.own?.value ? ` (${rupees(r.own.value)})` : "") + (r.own?.owner ? `, ${r.own.owner}` : "")).join("; ") + "."]));
+  part("Clients won", stage("Won").map(r => [r.company + (r.own?.value ? " · " + rupees(r.own.value) : ""), r.own?.owner && "Owner: " + r.own.owner, Number.isFinite(r.own?.stock) && `${r.own.stock} kits held for them.`, r.follow ? `Ask for the next order on ${short(day(r.follow))}.` : "No date set for the next order."]));
   const teamParts = teamReport().filter(([, items]) => items.length).map(([title, items]) => { const ul = el("ul", "", ""); ul.append(...items.map(x => { const li = el("li", "", ""); li.append(x); return li })); return [el("h2", "", title), ul] });
   out.push(...teamParts[0]);
   const chosen = list.filter(e => evMarks[e.name] === "Going"), focus = chosen.length ? chosen : top;
@@ -428,7 +501,7 @@ async function refresh(byHand) {
   $("re").disabled = false; $("re").textContent = "Refresh";
 }
 // Filters survive a refresh of the page, in this tab only.
-const FILTERS = ["q", "sector", "place", "st", "sort", "evQ", "evCity", "evKind", "evFit", "evSt", "evSort", "rpDays", "rpCity", "rpWho"];
+const FILTERS = ["q", "sector", "place", "own", "st", "sort", "evQ", "evCity", "evKind", "evFit", "evSt", "evSort", "rpDays", "rpCity", "rpWho"];
 function saveFilters() { try { sessionStorage.filters = JSON.stringify({cat, ...Object.fromEntries(FILTERS.map(i => [i, $(i).value]))}) } catch {} }
 function restoreFilters() {
   let f = {}; try { f = JSON.parse(sessionStorage.filters || "{}") } catch {}
@@ -468,16 +541,16 @@ async function resume() {
   }
 }
 $("re").onclick = () => refresh(true);
-for (const i of ["q", "sector", "place", "sort"]) $(i).oninput = () => { limit = 15; draw() };
+for (const i of ["q", "sector", "place", "own", "sort"]) $(i).oninput = () => { limit = 15; draw() };
 $("st").oninput = () => { limit = 15; if ($("st").value !== "open") cat = "all"; draw() };
 // Clears the other filters, so that the number on the button is what appears.
-function showDue() { only = null; for (const i of ["q", "sector", "place"]) $(i).value = ""; $("st").value = "due"; $("st").oninput(); show("signals") }
+function showDue() { only = null; for (const i of ["q", "sector", "place", "own"]) $(i).value = ""; $("st").value = "due"; $("st").oninput(); show("signals") }
 $("due").lastChild.onclick = showDue;
 $("more").onclick = () => { limit += 15; draw() };
 for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt", "evSort"]) $(i).oninput = drawEvents;
 for (const i of ["rpDays", "rpCity"]) $(i).oninput = drawReport;
 $("tabToday").onclick = () => show("today");
-$("focus").lastChild.onclick = () => { only = null; draw() };
+$("focus").lastChild.onclick = () => { only = null; if (!$("st").value) $("st").value = "open"; draw() };
 $("tabSignals").onclick = () => show("signals");
 $("tabEvents").onclick = () => show("events");
 $("tabReport").onclick = () => show("report");
@@ -495,8 +568,8 @@ function save(name, text, type) {
 const LEAD_COLS = ["priority", "score", "company", "sector", "size", "ask", "signals", "why", "title", "source", "date", "url", "find_contact"];
 const EVENT_COLS = ["name", "score", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url", "status", "owner", "follow", "result", "notes"];
 const eventRows = list => list.map(e => ({...e, score: rate(e).points, status: evMarks[e.name] || "To decide", owner: planOf(e).owner, follow: planOf(e).follow, result: planOf(e).result, notes: planOf(e).note}));
-const LEAD_FILE = ["company", "status", "follow_up", "message", "phone", "email", "places", ...LEAD_COLS.filter(c => c !== "company")];
-const leadRows = list => list.map(r => ({...r, status: marks[id(r)] || "To review", follow_up: r.follow, message: r.sheet?.line, phone: r.sheet?.phone, email: r.sheet?.email, signals: r.signals.join(", "), places: (r.places || []).join(", ")}));
+const LEAD_FILE = ["company", "status", "follow_up", "contact_name", "job_title", "owner", "order_value", "kits_held", "team_notes", "message", "phone", "email", "places", ...LEAD_COLS.filter(c => c !== "company")];
+const leadRows = list => list.map(r => ({...r, status: marks[id(r)] || "To review", follow_up: r.follow, contact_name: r.own?.name, job_title: r.own?.role, owner: r.own?.owner, order_value: r.own?.value, kits_held: r.own?.stock, team_notes: (r.own?.notes || []).map(n => `${iso(new Date(n.at))} ${n.by || ""}: ${n.text}`).join(" | "), message: r.sheet?.line, phone: r.sheet?.phone, email: r.sheet?.email, signals: r.signals.join(", "), places: (r.places || []).join(", ")}));
 $("csv").onclick = () => download("buying-signals.csv", LEAD_FILE, leadRows(shown()));
 $("evCsv").onclick = () => download("south-india-events.csv", EVENT_COLS, eventRows(shownEvents()));
 $("rpEvents").onclick = () => download("events-report.csv", EVENT_COLS, eventRows(byScore(inReport())));
@@ -505,3 +578,24 @@ $("rpIcs").onclick = () => { const going = inReport().filter(e => evMarks[e.name
 $("rpPdf").onclick = () => { document.querySelector(".menu").open = false; print() };
 addEventListener("click", e => { const m = document.querySelector(".menu"); if (m.open && !m.contains(e.target)) m.open = false });
 addEventListener("keydown", e => { const m = document.querySelector(".menu"); if (e.key === "Escape" && m.open) { m.open = false; m.querySelector("summary").focus() } });
+
+// A company the team found itself: a referral, a walk-in or someone from their network.
+function addForm(start = {}) {
+  const form = el("form", "card grid", ""), said = el("p", "wide", ""), [cBox, company] = field("Company", "input", start.company, () => {}), [cityBox, city] = field("City", "input", start.city, () => {});
+  company.required = true; company.maxLength = 100; city.maxLength = 60; form.append(cBox, cityBox);
+  const [sBox, sector] = field("Type", "select", "Other companies", () => {}, [...new Set(["Technology", HEALTH, LEARN, HOMES, WORKS, SHOPS, STAY, "Banks and finance", "Other companies"])].map(s => [s, s])); form.append(sBox);
+  const [fBox, source] = field("How you found them", "input", start.source, () => {}); source.maxLength = 200; form.append(fBox);
+  const at = contactFields(form, start, []), [nBox, note] = field("Note", "textarea", start.note, () => {}); note.maxLength = 1000; nBox.classList.add("wide"); form.append(nBox);
+  const acts = el("div", "acts wide", ""), go = el("button", "main", "Save lead"); said.setAttribute("role", "status"); acts.append(go, button("Cancel", () => $("addBox").replaceChildren()), said); form.append(acts);
+  form.onsubmit = async e => {
+    e.preventDefault(); go.disabled = true; said.textContent = "Saving…";
+    try {
+      const a = await api("/lead/add", {company: company.value, city: city.value, sector: sector.value, source: source.value, note: note.value, by: me, owner: me, ...Object.fromEntries(Object.entries(at).map(([k, x]) => [k, x.value]))});
+      await load(); $("addBox").replaceChildren(); const r = data.rows.find(x => x.id === a.row.id) || a.row;
+      only = {label: r.company, ids: new Set([id(r)])}; cat = "all"; for (const i of ["q", "sector", "place", "own", "st"]) $(i).value = ""; draw(); drawReport(); show("signals");
+      tellAll(a.existed ? `${r.company} was already in your list. The contact was added to it.` : `${r.company} is now in your leads.`);
+    } catch (x) { said.textContent = x.status ? x.message : "The server could not be reached. Try again."; go.disabled = false }
+  };
+  $("addBox").replaceChildren(form); show("signals"); scrollTo(0, 0); (start.company ? at.phone : company).focus();
+}
+$("addLead").onclick = () => addForm();

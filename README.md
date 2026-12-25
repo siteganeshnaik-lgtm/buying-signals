@@ -31,6 +31,9 @@ Settings creates keys and connections, and shows examples.
 - **Ranking** starts from the signal's score. It adds points for earlier news, a known contact, and what the team's own results show after five tries. "Why this rank" lists the points.
 - **AI helper:** writes messages and answers questions with Cloudflare's own AI models on the free daily allowance. It gets company facts, never phone numbers, emails or notes. The description of the business is typed in Settings and is not in this repository.
 
+- **Free AI:** GPT-OSS 120B first (Gemma 4 for Indian languages), both on Cloudflare's free daily allowance. The admin can add a Groq or DeepSeek key in Settings. The AI also sorts companies of unknown type, once each.
+- **From lead to repeat order:** each company can have a contact, an owner, an order value, notes, and kits held in stock with a warning level. "Add a lead" is for companies that are not in the news. These details stay in the app and are not written to the Google Sheet.
+
 ## Change what it tracks
 Edit `config.toml`: the searches, the types of organisation, the places, the words that describe a good match, and the company job boards.
 

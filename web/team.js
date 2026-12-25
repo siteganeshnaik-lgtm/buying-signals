@@ -45,12 +45,12 @@ async function sync() {
     if (!pipeline) fresh = true;
     pipeline = answer.team.pipeline || null;
     keep(); syncState = "Shared with everyone who signs in to this app.";
-    if (fresh && !typing()) { if (!document.querySelector("#list form, #tdList form")) draw(); drawEvents(); drawReport() }
+    if (fresh && !typing()) { if (!document.querySelector("#list form, #tdList form, #tdFollow form")) draw(); drawEvents(); drawReport() }
   } catch { syncState = "Not shared yet. The app will try again by itself." }
   syncing = false; showSync();
   if (unsent.size && syncState.startsWith("Shared")) { clearTimeout(timer); timer = setTimeout(sync, 1500) }
 }
-const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut, #list form, #tdList form");
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut, #list form, #tdList form, #tdFollow form, #addBox");
 function showSync() { $("rpSync").textContent = syncState || "Getting the team's notes…" }
 
 // What the team's own choices and results say about a type of event or a city.
@@ -88,7 +88,7 @@ function drawTeam() {
   $("teamList").replaceChildren(...list.map(m => { const box = el("div", "person", ""), act = el("div", "acts", "");
     act.append(button("Remove " + m.name, () => { change("members", m.key, {gone: true}); redraw() }));
     box.append(el("div", "", m.name + ", " + m.role.toLowerCase()), act); return box }));
-  choose($("me"), "Choose your name", list.map(m => m.name)); $("me").value = list.some(m => m.name === me) ? me : "";
+  $("meBox").hidden = !list.length; choose($("me"), "Choose your name", list.map(m => m.name)); $("me").value = list.some(m => m.name === me) ? me : "";
   choose($("rpWho"), "Everyone", names());
 }
 function redraw() { drawEvents(); drawReport() }
@@ -113,13 +113,12 @@ function personLine(p, again) {
     el("div", late ? "hot" : "soft", [p.done ? "Followed up" : p.next ? (late ? "Late, was due " : "Follow up ") + short(day(p.next)) : "", p.owner && "Owner: " + p.owner, p.phone, p.email, p.note].filter(Boolean).join(" · ")));
   const open = (text, href) => { const a = el("a", "", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } act.append(a) };
   const hello = `Hi ${p.name.split(" ")[0]}, it was good to meet you${p.event ? " at " + p.event : ""}. When is a good time to talk this week?`;
-  const digits = (p.phone || "").replace(/\D/g, "").replace(/^0+/, "");
-  // Ten digits is an Indian number without its country code.
-  if (digits.length >= 10) { open("Call", "tel:+" + (digits.length === 10 ? "91" : "") + digits); open("WhatsApp", "https://wa.me/" + (digits.length === 10 ? "91" : "") + digits + "?text=" + encodeURIComponent(hello)) }
+  if (dial(p.phone)) { open("Call", "tel:+" + dial(p.phone)); open("WhatsApp", "https://wa.me/" + dial(p.phone) + "?text=" + encodeURIComponent(hello)) }
   if (/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(p.email || "")) open("Email", `mailto:${encodeURIComponent(p.email).replace("%40", "@")}?subject=${encodeURIComponent("Good to meet you" + (p.event ? " at " + p.event : ""))}&body=${encodeURIComponent(hello)}`);
   if (!p.done) act.append(button("Done", () => { change("people", p.key, {done: true}); again() }));
   act.append(button("Remind in a week", () => { change("people", p.key, {done: false, next: iso(add(today(), 7))}); again() }));
   act.append(button("Remove", () => { change("people", p.key, {gone: true}); again() }));
+  if (p.company) act.append(button("Add to leads", () => addForm({company: p.company, name: p.name, role: p.role, phone: p.phone, email: p.email, note: p.note, source: p.event && "Met at " + p.event, city: events().find(e => e.name === p.event)?.city})));
   box.append(act, giftflow("person", p.key, {name: p.name, phone: p.phone, email: p.email, company: p.company, note: [p.role, p.event && "Met at " + p.event, p.note].filter(Boolean).join(". "), city: events().find(e => e.name === p.event)?.city})); return box;
 }
 function personForm(event, again) {
@@ -174,7 +173,7 @@ function summary() {
     "Companies to contact first:", ...toContact().slice(0, 5).map(r => `- ${r.company}: ${r.signals.join(", ").toLowerCase()}`)].join("\n");
 }
 const PEOPLE_COLS = ["name", "company", "role", "phone", "email", "event", "owner", "next", "done", "note"];
-$("me").onchange = () => { me = $("me").value; try { localStorage.me = me } catch {} drawReport() };
+$("me").onchange = () => { me = $("me").value; try { localStorage.me = me } catch {} drawReport(); tellAll(me ? `Notes and new contacts are now saved under ${me}.` : "No name chosen.") };
 $("teamForm").onsubmit = s => {
   s.preventDefault();
   const name = $("teamName").value.trim().replace(/\s+/g, " "); if (!name) return;

@@ -55,6 +55,15 @@ function drawPanel() {
   abForm.onsubmit = e => { e.preventDefault(); act("/about", {about: ab.value}, "Saved. New messages will use it.") };
   part("AI helper", el("p", "soft", "The AI reads this when it writes messages and answers questions. It is kept on your server and never shown publicly. Phone numbers, emails and notes are not given to the AI."), abForm);
 
+  const aiForm = el("form", "bar", ""), [aiBox, ai] = field("Service", "select", "", () => {}, [["groq", "Groq (free, 100 answers a day)"], ["deepseek", "DeepSeek (paid, very cheap)"]]), [akBox, ak] = field("Key from that service", "input", "", () => {}); ai.selectedIndex = 0; ak.type = "password"; ak.required = true; ak.autocomplete = "off"; aiForm.append(aiBox, akBox, el("button", "main", "Connect"));
+  aiForm.onsubmit = e => { e.preventDefault(); say("Checking the key…"); act("/ai", {provider: ai.value, key: ak.value}, "Connected. The AI helper can use it now.") };
+  const aiMore = el("details", "", ""); aiMore.append(el("summary", "", s.extraAI ? `Extra AI service: ${s.extraAI} is connected` : "Add an extra AI service (optional)"), el("p", "soft", "The app already has free AI built in. Groq takes over when the day's free allowance is used up. DeepSeek is asked first. They get company facts and your description above, never phone numbers, emails or notes. DeepSeek keeps data in China."), ...(s.extraAI ? [button("Remove " + s.extraAI, () => act("/ai", {}, "Removed."))] : [aiForm])); card.append(aiMore);
+
+  // Goal
+  const glForm = el("form", "bar", ""), [gnBox, gn] = field("Number of clients", "input", s.goal?.clients || "", () => {}), [gvBox, gv] = field("Smallest order that counts, such as 10L", "input", s.goal?.value ? rupees(s.goal.value).replace("₹", "") : "", () => {}); gn.type = "number"; gn.min = 0; glForm.append(gnBox, gvBox, el("button", "main", "Save"));
+  glForm.onsubmit = e => { e.preventDefault(); const v = amount(gv.value); if (Number.isNaN(v)) return say("Type the order value like 10L or 1000000.", true); act("/goal", {clients: +gn.value || 0, value: v || 0}, "Goal saved. It now shows on Today.").then(ok => { if (ok) { data.goal = ok.goal; drawToday() } }) };
+  part("Your goal", el("p", "soft", "Shown on the Today page, so the team sees how close you are."), glForm);
+
   // GiftFlow
   const gfForm = el("form", "bar", ""), [gfBox, gf] = field("Lead address from GiftFlow", "input", "", () => {}); gf.type = "url"; gf.required = true; gf.autocomplete = "off"; gfForm.append(gfBox, el("button", "main", "Connect"));
   gfForm.onsubmit = e => { e.preventDefault(); act("/giftflow", {url: gf.value}, "GiftFlow is connected. Open Leads to send a company.").then(async ok => { if (ok) { await load().catch(() => {}); draw(); drawReport(); drawEvents() } }) };

@@ -49,7 +49,8 @@ def main():
         print("App updated:", answer.get("skipped") or f"{answer.get('companies')} companies, {answer.get('added')} new")
         if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
             try:
-                print("AI helper works:", post(b'{"check_ai": true}', key).get("letters"), "letters written")
+                answer = post(b'{"check_ai": true}', key)
+                print("AI helper works:", answer.get("letters"), "letters written by", answer.get("model"))
             except (OSError, ValueError) as e:
                 print(f"::warning::The AI helper did not answer: {getattr(e, 'code', type(e).__name__)}")
         if os.environ.get("RESET_ADMIN") == "true":

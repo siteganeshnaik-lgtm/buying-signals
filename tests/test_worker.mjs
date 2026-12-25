@@ -180,3 +180,40 @@ test("phone numbers with a plus sign stay as they are in a spreadsheet, and form
   await ingest([lead("Acme", {title: "=1+1", sheet: {status: "New", phone: "+91 98111 11111"}})]);
   const csv = (await call("/v1/leads?format=csv", null, {headers: {"X-API-Key": key}})).body; assert.match(csv, /"\+91 98111 11111"/); assert.match(csv, /"'=1\+1"/);
 });
+
+test("the team can add a lead, its contact, value and notes, and no update removes them", async () => {
+  let cookie = await signIn(); const rows = async () => (await call("/data", null, {cookie})).body.rows;
+  await ingest([lead("Acme")]);
+  const made = (await call("/lead/add", {company: "Kaveri Mills", city: "Coimbatore", name: "Ravi", phone: "98", note: "Met through a friend", by: "Priya"}, {cookie})).body;
+  assert.deepEqual([made.existed, made.row.own.name, made.row.sheet.phone, made.row.own.notes[0].by], [false, "Ravi", "98", "Priya"]);
+  assert.equal((await call("/lead/add", {company: "Acme Ltd", name: "Zoya"}, {cookie})).body.existed, true);
+  const {id} = made.row; assert.equal((await call("/status", {id, status: "Quoted"}, {cookie})).body.sheet, null);
+  assert.equal((await call("/lead", {id, set: {value: 1200000, owner: "Priya"}}, {cookie})).body.own.value, 1200000);
+  assert.equal((await call("/lead", {id, set: {value: -5}}, {cookie})).status, 400); assert.equal((await call("/lead", {id, set: {linkedin: "javascript:1"}}, {cookie})).status, 400);
+  clock += 200 * 864e5; cookie = await signIn(); const a = await admin(cookie); await ingest([lead("Bolt")]);
+  const all = await rows(), one = all.find(r => r.id === id); assert.deepEqual(all.map(r => r.company).sort(), ["Acme", "Bolt", "Kaveri Mills"]); assert.equal(one.status, "Quoted");
+  await ingest([lead("Kaveri Mills", {sheet: {status: "New", follow: ""}})]); assert.equal((await rows()).find(r => r.id === id).status, "Quoted");   // now in the news as well
+  assert.deepEqual(calls.at(-1).body, {status: {company: "Kaveri Mills", status: "Quoted"}});
+  const {key} = (await a("/keys/add", {name: "CRM", private: true})).body, sent = (await call("/v1/leads/" + id, null, {headers: {"X-API-Key": key}})).body;
+  assert.deepEqual([sent.contact_name, sent.owner, sent.order_value, sent.team_notes], ["Ravi", "Priya", 1200000, "2026-12-25 Priya: Met through a friend"]);
+  const at = one.own.notes[0].at; assert.equal((await call("/lead", {id, drop: at}, {cookie})).body.own.notes.length, 0);
+});
+
+test("winning a client clears the old follow-up, so the next date is for a repeat order", async () => {
+  const cookie = await signIn(), one = async () => (await call("/data", null, {cookie})).body.rows[0], run = (status, follow) => { clock += 36e5; return ingest([lead("Acme", {sheet: {status, follow}})]) };
+  await run("Quoted", "2026-12-20"); const {id} = await one(); answer = () => Response.json({ok: true, follow: "2026-12-20"});
+  await call("/status", {id, status: "Won"}, {cookie}); assert.equal((await one()).follow, ""); await run("Won", "2026-12-20"); assert.equal((await one()).follow, "");
+  await call("/follow", {id, follow: "2027-03-01"}, {cookie}); await run("Won", "2026-12-20"); assert.equal((await one()).follow, "2027-03-01");
+  const a = await admin(cookie); assert.equal((await a("/goal", {clients: 4, value: 500000})).status, 200); assert.deepEqual((await call("/data", null, {cookie})).body.goal, {clients: 4, value: 500000});
+});
+
+test("the AI sorts companies of unknown type once, and an extra AI service helps when the free allowance is used up", async () => {
+  const seen = []; store.env.AI = {run: async (m, o) => { seen.push([m, o]); return {choices: [{message: {content: "1: Technology\n2: Not sure"}}]} }};
+  const send = () => ingest([lead("Vertage", {sector: "Other companies"}), lead("Zed", {sector: "Other companies"})]);
+  await send(); clock += 36e5; await send(); assert.equal(seen.length, 1); assert.match(seen[0][0], /gpt-oss-120b/);
+  const cookie = await signIn(), a = await admin(cookie), {rows} = (await call("/data", null, {cookie})).body; assert.deepEqual(rows.map(r => r.sector).sort(), ["Other companies", "Technology"]);
+  answer = () => new Response("no", {status: 401}); assert.equal((await a("/ai", {provider: "groq", key: "gsk_wrong_key_1"})).status, 400);
+  answer = u => u.includes("groq") ? Response.json({choices: [{message: {content: "From Groq"}}]}) : Response.json({ok: true});
+  const s = (await a("/ai", {provider: "groq", key: "gsk_right_key_1"})).body; assert.equal(s.extraAI, "Groq"); assert.doesNotMatch(JSON.stringify(s), /gsk_right/);
+  store.env.AI.run = async () => { throw Error("4006: daily free allocation") }; assert.equal((await call("/write", {id: rows[0].id, kind: "followup", language: "English"}, {cookie})).body.text, "From Groq");
+});

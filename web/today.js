@@ -41,13 +41,15 @@ function advice(r) {
 function writer(r) {
   const box = el("div", "", ""), b = button("Write message", () => {
     const form = el("form", "bar", ""), pick = (label, list) => { const [f, x] = field(label, "select", "", () => {}, list); x.selectedIndex = 0; form.append(f); return x };
-    const kind = pick("What to write", [["whatsapp", "WhatsApp message"], ["email", "Email"], ["linkedin", "LinkedIn note"], ["call", "Phone call plan"], ["ideas", "Gift ideas for them"]]), language = pick("Language", ["English", "Tamil", "Kannada", "Telugu", "Malayalam", "Hindi"].map(l => [l, l]));
-    const go = el("button", "main", "Write"), said = el("p", "", ""), out = el("div", "", ""); said.setAttribute("role", "status"); form.append(go);
+    const kind = pick("What to write", [["whatsapp", "WhatsApp message"], ["email", "Email"], ["followup", "Follow-up message"], ["proposal", "Proposal outline"], ["linkedin", "LinkedIn note"], ["call", "Phone call plan"], ["ideas", "Gift ideas for them"]]), language = pick("Language", ["English", "Tamil", "Kannada", "Telugu", "Malayalam", "Hindi"].map(l => [l, l]));
+    const go = el("button", "main", "Write"), said = el("p", "", ""), out = el("div", "", ""); said.setAttribute("role", "status"); form.append(go, button("Close", () => { box.replaceChildren(b); b.focus() }));
+    if (ACTIVE.includes(marks[id(r)])) kind.value = "followup";
     form.onsubmit = async e => {
       e.preventDefault(); go.disabled = true; said.textContent = "Writing… this can take up to 20 seconds.";
       try {
         const a = await api("/write", {id: r.id, kind: kind.value, language: language.value}), area = el("textarea", "", ""), copy = button("Copy", async () => { try { await navigator.clipboard.writeText(area.value); copy.textContent = "Copied" } catch { area.select(); copy.textContent = "Press Ctrl or Cmd and C" } setTimeout(() => copy.textContent = "Copy", 2500) });
-        area.value = a.text; area.rows = Math.min(16, 3 + Math.ceil(a.text.length / 80) + a.text.split("\n").length); area.style.width = "100%"; area.ariaLabel = "Message"; out.replaceChildren(area, copy);
+        if (r.own?.name) a.text = a.text.replace(/\[name\]/gi, r.own.name.split(" ")[0]);
+        area.value = a.text; area.rows = Math.min(16, 3 + Math.ceil(a.text.length / 80) + a.text.split("\n").length); area.style.width = "100%"; area.ariaLabel = "Message"; const send = el("div", "acts", ""); send.append(copy, ...(["call", "ideas"].includes(kind.value) ? [] : sendButtons(r, () => area.value))); out.replaceChildren(area, send);
         said.textContent = "Read it before you send it. AI can make mistakes. You can change the text here."; go.textContent = "Write another";
       } catch (x) { said.textContent = x.status ? x.message : "The server could not be reached. Try again." }
       go.disabled = false;
@@ -59,7 +61,7 @@ function writer(r) {
 
 function focusOn(label, rows) {
   only = {label, ids: new Set(rows.map(id))}; cat = "all"; limit = 15;
-  for (const i of ["q", "sector", "place"]) $(i).value = ""; $("st").value = "open";
+  for (const i of ["q", "sector", "place", "own"]) $(i).value = ""; $("st").value = "open";
   show("signals"); draw(); scrollTo(0, 0);
 }
 const inState = (r, states) => !states || (r.places || []).some(p => states.some(s => s === p || STATES[s]?.includes(p)));
@@ -73,8 +75,12 @@ function drawToday() {
   fill("tdList", picks); $("tdList").hidden = !picks.length; $("tdNone").hidden = !!picks.length;
   const due = data.rows.filter(isDue), met = late();
   $("tdMeta").textContent = new Date().toLocaleDateString("en-IN", {weekday: "long", day: "numeric", month: "long"});
+  $("tdNow").hidden = !due.length; fill("tdFollow", strongest(due).slice(0, 6));
+  // The goal the admin set: so many clients of at least this order value.
+  const big = data.rows.filter(r => marks[id(r)] === "Won" && (!data.goal?.value || r.own?.value >= data.goal.value)).length, talks = data.rows.filter(r => ACTIVE.includes(marks[id(r)])).reduce((n, r) => n + (r.own?.value || 0), 0);
+  if (data.goal) { const g = el("div", "card goal", ""), m = el("meter", "", ""); m.max = data.goal.clients; m.value = big; m.ariaLabel = "Goal"; g.append(el("b", "", `${big} of ${many(data.goal.clients, "client", "clients")} won`), m, el("span", "soft", [data.goal.value && `Counts orders of ${rupees(data.goal.value)} or more`, talks && `${rupees(talks)} in talks`].filter(Boolean).join(" · "))); $("tdGoal").replaceChildren(g) } else $("tdGoal").replaceChildren();
   const tile = (n, text, act, alert) => { const b = button("", act); b.append(el("b", "", n), text); if (alert && n) b.className = "alert"; return b };
-  const see = st => () => { only = null; for (const i of ["q", "sector", "place"]) $(i).value = ""; $("st").value = st; cat = "all"; limit = 15; draw(); show("signals") }, having = (...s) => data.rows.filter(r => s.includes(marks[id(r)])).length;
+  const see = st => () => { only = null; for (const i of ["q", "sector", "place", "own"]) $(i).value = ""; $("st").value = st; cat = "all"; limit = 15; draw(); show("signals") }, having = (...s) => data.rows.filter(r => s.includes(marks[id(r)])).length;
   $("tdStats").replaceChildren(tile(open.length, "not contacted yet", see("open")), met.length && !due.length ? tile(met.length, "people to follow up", () => show("report"), true) : tile(due.length, "follow-ups due", showDue, true), tile(having(...ACTIVE), "in progress", see("active")), tile(having("Won"), "won", see("closed")));
   if (met.length && due.length) $("tdStats").children[1].append(` (and ${many(met.length, "person", "people")} in Report)`);
   if (due.length + met.length) $("tabToday").dataset.n = due.length + met.length; else delete $("tabToday").dataset.n;
