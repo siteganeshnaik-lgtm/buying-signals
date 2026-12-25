@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self' https://script.google.com https://script.googleusercontent.com; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Ninai Works buying signals</title>
 <style>
 :root{--bg:#f8f4e9;--card:#fffdf7;--ink:#1d1a14;--soft:#645d4d;--line:#e3dac4;--accent:#77590f;--hot:#a93412;color-scheme:light dark}
@@ -22,7 +22,7 @@ li{overflow-wrap:anywhere;display:grid;grid-template-columns:3rem minmax(0,1fr) 
 li:first-child{border:0}.score{font-size:1.3rem;font-weight:650;font-variant-numeric:tabular-nums}.hot{color:var(--hot)}
 .name{font-weight:650}a{color:inherit;overflow-wrap:anywhere}
 @media(max-width:36rem){li{grid-template-columns:2.5rem minmax(0,1fr)}li select{grid-column:2;justify-self:start}}
-.tabs{display:flex;gap:.5rem;margin-bottom:1.25rem}.tabs [aria-pressed=true]{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
+.tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1.25rem}#out{margin-left:auto}.tabs [aria-pressed=true]{background:var(--accent);color:var(--bg);border-color:var(--accent);font-weight:600}
 h2{font-size:1.1rem;margin:1.5rem 0 .5rem}.when{font-weight:650}.tag{color:var(--accent);font-weight:600}#events li{grid-template-columns:6.5rem minmax(0,1fr) auto}
 @media(max-width:36rem){#events li{grid-template-columns:minmax(0,1fr)}#events li select{grid-column:1}}
 summary{cursor:pointer;padding:.35rem 0;min-height:2.2rem}details p{margin:.25rem 0}#evNews ul{margin-top:.5rem}#evNews li{grid-template-columns:minmax(0,1fr)}
@@ -40,16 +40,22 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
 .note{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin:.75rem 0;padding:.4rem .4rem .4rem .9rem;border:1px solid var(--accent);border-radius:8px;min-height:44px}
 .foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline}#more{display:block;margin:1rem auto 0}
 @media(max-width:36rem){.cats{flex-wrap:nowrap;overflow-x:auto;margin-inline:-1rem;padding:2px 1rem .4rem}.cats button{flex:none}#signals li{grid-template-columns:minmax(0,1fr)}#signals li>select{grid-column:1;justify-self:start}#signals .bar select{flex:1 1 8rem;min-width:0}#signals .bar input{flex-basis:100%}.offer{flex-direction:column}}
-@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#444;--line:#bbb;--accent:#0c6b4a;color-scheme:light}.tabs,.bar,.acts,#rpTeam,#rpOut form{display:none!important}main{max-width:none;padding:0}li{break-inside:avoid;padding:.5rem .75rem}h2{break-after:avoid}}
+#settings{overflow-wrap:anywhere}#settings h2{margin-top:2rem}#settings form.bar{align-items:end;margin:.75rem 0}#settings form.bar .field{flex:1 1 14rem}#settings form.bar input{flex:none}
+#settings li{grid-template-columns:minmax(0,1fr) auto}#settings code,#settings pre{font:.85rem/1.5 ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:8px}#settings pre{padding:.75rem;overflow-x:auto;margin:.5rem 0}#settings code{padding:.1rem .35rem}
+.ticks{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem}.ticks label{display:flex;gap:.5rem;align-items:center;min-height:44px}.ticks input{min-height:0;width:1.15rem;height:1.15rem;accent-color:var(--accent)}
+@media(max-width:36rem){#settings li{grid-template-columns:minmax(0,1fr)}.tabs button{padding:.55rem .6rem}}
+@media print{:root{--bg:#fff;--card:#fff;--ink:#000;--soft:#444;--line:#bbb;--accent:#0c6b4a;color-scheme:light}.tabs,.note,.bar,.acts,#rpTeam,#rpOut form{display:none!important}main{max-width:none;padding:0}li{break-inside:avoid;padding:.5rem .75rem}h2{break-after:avoid}}
 </style>
 <main>
-<section id="login">
+<p id="wait" class="soft">Opening…</p>
+<section id="login" hidden>
   <h1>Buying signals</h1>
   <form><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required>
   <button class="main">Open</button><p id="err" role="alert"></p></form>
 </section>
 <section id="app" hidden>
-  <div class="tabs"><button id="tabSignals" aria-pressed="true">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button><button id="tabReport" aria-pressed="false">Report</button></div>
+  <div class="tabs"><button id="tabSignals" aria-pressed="true">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button><button id="tabReport" aria-pressed="false">Report</button><button id="tabSettings" aria-pressed="false">Settings</button><button id="out">Sign out</button></div>
+  <p class="note" id="idle" role="alert" hidden><span></span><button>Stay signed in</button></p>
   <section id="signals">
   <h1>Buying signals</h1><p class="soft" id="meta"></p>
   <p class="note" id="due" hidden><span></span><button>Show them</button></p>
@@ -88,365 +94,11 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
   <p class="soft" id="rpSync" aria-live="polite"></p>
   <div id="rpOut"></div>
   </section>
+  <section id="settings" hidden><h1>Settings</h1><p id="setSaid" role="status" class="soft"></p><div id="setOut"></div></section>
 </section>
 </main>
 <script src="move.js"></script>
-<script>
-const $ = id => document.getElementById(id), bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
-let data, pass, marks = {}, evMarks = {}, myMarks = {}, cat = "best", limit = 15;
-try { evMarks = JSON.parse(localStorage.eventMarks || "{}") } catch {}
-const id = r => (r.company || r.title).toLowerCase();
-// "myMarks" holds statuses set in this browser and whether the sheet has them. "marks" is what counts now: those, or the sheet's.
-try { myMarks = JSON.parse(localStorage.leadMarks || "null") || Object.fromEntries(Object.entries(JSON.parse(localStorage.marks || "{}")).filter(([, s]) => s).map(([k, s]) => [k.split("|").pop(), {s, at: Date.now()}])) } catch {}
-const STEPS = ["Contacted", "Replied", "Meeting", "Quoted", "Won", "Lost", "Skipped"], ACTIVE = STEPS.slice(0, 4);
-const fromSheet = s => s === "Skip" ? "Skipped" : STEPS.includes(s) ? s : "";
-function settle() {
-  marks = {};
-  for (const r of data.rows) {
-    const m = myMarks[id(r)], newer = m && (!m.ok || !data.sheet || !r.sheet || m.at > Date.parse(data.updated));
-    marks[id(r)] = newer ? m.s : fromSheet(r.sheet?.status);
-    r.follow = newer && m.follow || r.sheet?.follow || "";
-  }
-}
-async function push(r) {
-  const m = myMarks[id(r)];
-  if (!data.sheet || !r.company) return false;
-  try {
-    const res = await fetch(data.sheet.post, {method: "POST", body: JSON.stringify({status: {company: r.company, status: m.s === "Skipped" ? "Skip" : m.s || "New"}})});
-    const answer = await res.json();
-    if (answer.ok && myMarks[id(r)] === m) { m.ok = true; if (answer.follow) m.follow = answer.follow }
-  } catch {}
-  localStorage.leadMarks = JSON.stringify(myMarks); return !!m.ok;
-}
-async function mark(r, s, undo) {
-  const before = marks[id(r)];
-  myMarks[id(r)] = {s, at: Date.now(), follow: s === "Contacted" ? iso(add(today(), 3)) : r.follow}; localStorage.leadMarks = JSON.stringify(myMarks);
-  settle(); draw(); drawReport();
-  const name = r.company || "This lead", text = undo ? `${name} is back to ${s || "To review"}.` : `${name}: ${s || "To review"}.`;
-  const tell = more => { $("said").hidden = false; $("said").firstChild.textContent = text + more; $("said").lastChild.hidden = !!undo; $("said").lastChild.onclick = () => mark(r, before, true) };
-  tell(data.sheet && r.company ? " Saving to your sheet…" : " Saved in this browser.");
-  if (!data.sheet || !r.company) return;
-  const ok = await push(r), m = myMarks[id(r)];
-  if (m.s !== s) return;
-  settle(); draw();
-  tell(ok ? " Saved to your sheet." + (s === "Contacted" && m.follow ? ` Follow up on ${short(day(m.follow))}.` : "") : " Saved here, but your sheet could not be reached. It will try again at the next refresh.");
-}
-async function resend() { for (const r of data.rows) if (myMarks[id(r)] && !myMarks[id(r)].ok) await push(r); settle(); draw() }
-
-async function open_(pw) {
-  const res = await fetch("data.json", {cache: "no-store"});
-  if (!res.ok) throw Error("The data file could not be loaded. Try again in a minute.");
-  const f = await res.json();
-  const raw = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
-  const key = await crypto.subtle.deriveKey({name: "PBKDF2", hash: "SHA-256", salt: bytes(f.salt), iterations: f.rounds},
-    raw, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
-  let plain;
-  try { plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: bytes(f.iv)}, key, bytes(f.data)) }
-  catch { throw Error("That password is not right.") }
-  data = JSON.parse(new TextDecoder().decode(plain)); pass = pw; settle();
-}
-function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e }
-const ORDER = ["New office", "New factory", "Hiring 100+", "New HR leader", "Merger", "Award win", "Funding", "Milestone", "Hiring"];
-const title = s => s === "Hiring" ? "Other hiring" : s;
-const inCat = (r, c) => c === "all" || (c === "best" ? r.priority === "A" : r.signals.includes(c));
-const isDue = r => ACTIVE.includes(marks[id(r)]) && !!r.follow && r.follow <= iso(today());
-// Everything the search, place and status filters allow, before a category is chosen.
-function matching() {
-  const q = $("q").value.trim().toLowerCase(), st = $("st").value, place = $("place").value;
-  return data.rows.filter(r => { const m = marks[id(r)];
-    return (r.company + " " + r.title).toLowerCase().includes(q) && (!place || (r.places || []).includes(place))
-      && (!st || (st === "open" ? !m : st === "due" ? isDue(r) : st === "active" ? ACTIVE.includes(m) : st === "closed" ? ["Won", "Lost"].includes(m) : m === st)) });
-}
-function shown() {
-  const rows = matching().filter(r => inCat(r, cat));
-  return $("sort").value === "new" ? rows.sort((a, b) => b.date.localeCompare(a.date)) : rows;
-}
-let fresh = new Set();
-function lead(r) {
-  const li = el("li", "", ""), mid = el("div", "", ""), s = el("select", "", ""), head = el("div", "name", r.company || "Company not clear"), sheet = r.sheet || {};
-  const pill = (text, key) => head.append(" ", el("span", "pill" + (key ? " key" : ""), text));
-  for (const x of r.signals) if (x !== cat) pill(title(x));
-  if (cat !== "best" && r.priority === "A") pill("Best lead", true);
-  if (r.early) pill("Not open yet", true);
-  if (fresh.has(r)) pill("New", true);
-  mid.append(head, el("p", "", r.why + (r.why ? "." : "")));
-  if (ACTIVE.includes(marks[id(r)]) && r.follow) mid.append(el("p", isDue(r) ? "hot" : "soft", (isDue(r) ? "Follow-up due since " : "Follow up on ") + short(day(r.follow)) + "."));
-  const more = el("details", "soft", ""); more.append(el("summary", "", sheet.line ? "Message, contact and source" : "Contact and source"));
-  if (sheet.line) {
-    const box = el("div", "offer", ""), b = el("button", "", "Copy");
-    b.onclick = async () => { try { await navigator.clipboard.writeText(sheet.line); b.textContent = "Copied" } catch { b.textContent = "Select the text to copy" } setTimeout(() => b.textContent = "Copy", 2500) };
-    box.append(el("p", "", sheet.line), b); more.append(box);
-  }
-  const who = el("p", "", ""), put = x => who.append(who.childNodes.length ? " · " : "", x);
-  if (sheet.phone) { const a = el("a", "", sheet.phone); a.href = "tel:" + sheet.phone.replace(/[^\d+]/g, ""); put(a) }
-  if (/^[^\s@]+@[^\s@]+$/.test(sheet.email || "")) { const a = el("a", "", sheet.email); a.href = "mailto:" + encodeURIComponent(sheet.email).replace("%40", "@"); put(a) }
-  if ((sheet.person || "").startsWith("https://")) put(link("Decision-maker on LinkedIn", sheet.person));
-  if (r.find_contact) put(link("Find the HR contact on LinkedIn", r.find_contact));
-  if (who.childNodes.length) more.append(who);
-  if (sheet.notes) more.append(el("p", "", "Your note: " + sheet.notes));
-  if (r.title) { const p = el("p", "", ""); p.append(link(r.title, r.url)); more.append(p) }
-  more.append(el("p", "", [`Priority ${r.priority}, score ${r.score}`, (r.places || []).slice(0, 4).join(", "), new Date(r.date).toLocaleDateString("en-IN", {day: "numeric", month: "short"}), r.source].filter(Boolean).join(" · ")));
-  mid.append(more);
-  s.ariaLabel = "Status for " + (r.company || r.title);
-  for (const v of ["", ...STEPS]) s.add(new Option(v || "To review", v));
-  s.value = marks[id(r)] || ""; s.onchange = () => mark(r, s.value);
-  li.append(mid, s); return li;
-}
-function draw() {
-  const pool = matching(), rows = shown(), firsts = data.rows.filter(r => r.sheet?.first && today() - day(r.sheet.first) < 2 * 864e5);
-  fresh = new Set(firsts.length < data.rows.length / 3 ? firsts : []);  // when most are new, the label says nothing
-  const present = new Set(data.rows.flatMap(r => r.signals));
-  const list = ["best", ...ORDER.filter(s => present.has(s)), ...[...present].filter(s => !ORDER.includes(s)).sort(), "all"];
-  const at = document.activeElement?.dataset?.cat;
-  $("cats").replaceChildren(...list.map(c => {
-    const b = el("button", "", c === "best" ? "Best leads " : c === "all" ? "All " : title(c) + " "); b.append(el("span", "", pool.filter(r => inCat(r, c)).length));
-    b.dataset.cat = c; b.ariaPressed = String(c === cat); b.onclick = () => { cat = c; limit = 15; draw() }; return b;
-  }));
-  if (at) [...$("cats").children].find(b => b.dataset.cat === at)?.focus();
-  const places = new Map(); for (const r of data.rows) for (const p of r.places || []) places.set(p, (places.get(p) || 0) + 1);
-  const have = [...$("place").options].map(o => o.value);
-  for (const [p] of [...places].sort((a, b) => b[1] - a[1])) if (!have.includes(p)) $("place").add(new Option(p));
-  const open = new Set([...$("list").querySelectorAll("details[open]")].map(d => d.dataset.id));
-  $("list").replaceChildren(...rows.slice(0, limit).map(r => { const li = lead(r), d = li.querySelector("details"); d.dataset.id = id(r); d.open = open.has(id(r)); return li }));
-  $("list").hidden = !rows.length; $("none").hidden = !!rows.length;
-  $("none").textContent = cat === "best" && $("st").value === "open" && !$("q").value && !$("place").value ? "You have reviewed all the best leads. Choose another category above." : "Nothing here. Try another category, place or status.";
-  $("more").hidden = rows.length <= limit; $("more").textContent = `Show ${Math.min(15, rows.length - limit)} more of ${rows.length}`;
-  const due = data.rows.filter(isDue).length;
-  $("due").hidden = !due || $("st").value === "due"; $("due").lastChild.textContent = due === 1 ? "Show it" : "Show them"; $("due").firstChild.textContent = due === 1 ? "1 company needs a follow-up." : `${due} companies need a follow-up.`;
-  $("sheet").hidden = !(data.sheet?.open || "").startsWith("https://docs.google.com/"); if (!$("sheet").hidden) $("sheet").href = data.sheet.open;
-  $("meta").textContent = `${data.rows.length} companies watched in South India. Updated ${new Date(data.updated).toLocaleString("en-IN", {day: "numeric", month: "short", hour: "numeric", minute: "2-digit"})}.`
-    + (data.failed ? ` ${data.failed} ${data.failed === 1 ? "source" : "sources"} failed in this update.` : "") + (data.sheet ? "" : " Your sheet was not reached in this update.");
-}
-function link(text, url) { const a = el("a", "", text); if (url.startsWith("https://")) a.href = url; a.target = "_blank"; a.rel = "noreferrer"; return a }
-const search = words => "https://www.google.com/search?q=" + encodeURIComponent(words);
-const day = s => new Date(s + "T00:00:00");
-const today = () => new Date(new Date().toDateString());
-const past = e => e.end ? day(e.end) < today() : !!e.start && new Date(+e.start.slice(0, 4), +e.start.slice(5, 7), 1) <= today();
-const short = d => d.toLocaleDateString("en-IN", {day: "numeric", month: "short"});
-function when(e) {
-  if (!e.start) return "Date to confirm";
-  if (!e.end) return "Date to confirm";
-  return e.start === e.end ? short(day(e.start)) : short(day(e.start)) + " to " + short(day(e.end));
-}
-const month = e => e.start ? new Date(+e.start.slice(0, 4), +e.start.slice(5, 7) - 1, 1).toLocaleDateString("en-IN", {month: "long", year: "numeric"}) : "Date not known yet";
-const events = () => data.events?.events || [];
-function shownEvents() {
-  const q = $("evQ").value.toLowerCase(), st = $("evSt").value;
-  return events().filter(e => (st === "after" ? past(e) && visited(e) : !past(e))
-    && (!$("evCity").value || e.city === $("evCity").value) && (!$("evKind").value || e.kind === $("evKind").value)
-    && (!$("evFit").value || e.fit === $("evFit").value)
-    && [e.name, e.who, e.organiser, e.venue, e.city].join(" ").toLowerCase().includes(q)
-    && (st === "after" || (st === "open" ? evMarks[e.name] !== "Skipped" : evMarks[e.name] === st)));
-}
-const visited = e => ["Going", "Contacted"].includes(evMarks[e.name]) || people().some(p => p.event === e.name);
-const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x };
-const iso = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-const away = e => e.end ? Math.round((day(e.start) - today()) / 864e5) : null;
-const ALSO = {Bengaluru: "Bengaluru|Bangalore", Kochi: "Kochi|Cochin", Mysuru: "Mysuru|Mysore", Mangaluru: "Mangaluru|Mangalore", Visakhapatnam: "Visakhapatnam|Vizag"};
-let cache = {};
-// Companies with a current signal that names this city.
-function companiesIn(city) {
-  return cache[city] ||= data.rows.filter(r => r.company && marks[id(r)] !== "Skipped"
-    && new RegExp("\\b(" + (ALSO[city] || city) + ")\\b", "i").test(r.title));
-}
-const near = e => e.end ? events().filter(o => o !== e && o.end && !past(o) && o.city === e.city && evMarks[o.name] !== "Skipped"
-  && day(o.start) <= add(day(e.end), 3) && day(o.end) >= add(day(e.start), -3)) : [];
-const clashes = e => e.end ? events().filter(o => o !== e && o.end && evMarks[o.name] === "Going" && o.city !== e.city && o.start <= e.end && o.end >= e.start) : [];
-// A 0 to 100 guide built only from the points listed in "why".
-function rate(e) {
-  const why = [], n = away(e); let points = 0;
-  const give = (p, text) => { points += p; why.push(text) };
-  give({"HR and work": 34, "Technology and GCC": 27, "Gifting trade": 22, "Business network": 20}[e.kind] || 14, e.kind);
-  if (e.fit === "High") give(22, "strong audience");
-  if (e.official) give(10, "date checked with the organiser");
-  if (e.contact) give(8, "organiser contact ready");
-  if (n !== null && n >= 0) n >= 7 && n <= 60 ? give(12, "right time to plan") : n < 120 && give(6, "coming up");
-  const firms = companiesIn(e.city).length, others = near(e).length;
-  if (firms) give(Math.min(8, 2 * firms), `${firms} ${firms === 1 ? "company" : "companies"} with signals in ${e.city}`);
-  if (others) give(6, `${others} more ${others === 1 ? "event" : "events"} nearby in time`);
-  for (const [p, text] of learned(e)) give(p, text);
-  return {points: Math.max(0, Math.min(100, points)), why};
-}
-function steps(e) {
-  if (!e.end) return [[today(), "Confirm the date with the organiser"]];
-  const soon = d => d < today() ? today() : d;
-  return [...(past(e) || away(e) < 0 ? [] : [[soon(add(day(e.start), -21)), e.official ? "Contact the organiser and ask for the exhibitor list" : "Confirm the date and ask for the exhibitor list"],
-    [soon(add(day(e.start), -7)), "Pick the companies to meet"]]), [add(day(e.end), 1), "Follow up with everyone you met"]];
-}
-function calendar(list, name) {
-  const esc = s => String(s || "").replace(/\\/g, "\\\\").replace(/([;,])/g, "\\$1").replace(/\r?\n/g, "\\n");
-  const fold = s => { const out = []; let line = "", size = 0; for (const c of s) { const n = new TextEncoder().encode(c).length; if (size + n > 73) { out.push(line); line = " "; size = 1 } line += c; size += n } return [...out, line].join("\r\n") };
-  const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, ""), plain = d => iso(d).replaceAll("-", "");
-  const entry = (key, from, to, title, place, text, alarm) => ["BEGIN:VEVENT", `UID:${key}@south-india-events`, "DTSTAMP:" + stamp,
-    "DTSTART;VALUE=DATE:" + plain(from), "DTEND;VALUE=DATE:" + plain(add(to, 1)), "SUMMARY:" + esc(title), "LOCATION:" + esc(place), "DESCRIPTION:" + esc(text),
-    ...(alarm ? ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + esc(title), "TRIGGER:-P7D", "END:VALARM"] : []), "END:VEVENT"];
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//South India events//EN", ...list.filter(e => e.end).flatMap(e => {
-    const key = e.start + "-" + e.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), after = add(day(e.end), 1);
-    return [...entry(key, day(e.start), day(e.end), e.name, [e.venue, e.city].filter(Boolean).join(", "), `${e.official ? "" : "Confirm the date first. "}${e.who}. ${e.url}`, true),
-      ...entry(key + "-follow-up", after, after, "Follow up: " + e.name, "", "Follow up with everyone you met.", false)] }), "END:VCALENDAR"];
-  save(name, lines.map(fold).join("\r\n") + "\r\n", "text/calendar");
-}
-function plan(e, r) {
-  const box = el("details", "soft", ""); box.append(el("summary", "", "Plan this visit, notes and people met"));
-  box.append(el("p", "", "Why this score: " + r.why.join(", ") + "."));
-  for (const [d, text] of steps(e)) box.append(el("p", "", (+d === +today() ? "Now" : short(d)) + ": " + text + "."));
-  const others = near(e), hits = clashes(e), firms = companiesIn(e.city);
-  if (others.length) box.append(el("p", "", "Same trip: " + others.slice(0, 4).map(o => `${o.name} (${when(o)})`).join("; ") + "."));
-  if (hits.length) box.append(el("p", "hot", "Clashes with: " + hits.map(o => `${o.name} in ${o.city}`).join("; ") + "."));
-  if (firms.length) box.append(el("p", "", `Also meet in ${e.city}: ` + firms.slice(0, 6).map(f => `${f.company} (${f.signals[0].toLowerCase()})`).join(", ") + "."));
-  if (e.end) { const b = el("button", "", "Add to calendar"); b.onclick = () => calendar([e], "event.ics"); box.append(b) }
-  // The team's form is built only when opened, and stays open when the list is redrawn.
-  const fill = () => { if (!box.querySelector(".team")) box.append(teamPlan(e)) };
-  if (openPlans.has(e.name)) { box.open = true; fill() }
-  box.ontoggle = () => { if (box.open) { openPlans.add(e.name); fill() } else openPlans.delete(e.name) };
-  return box;
-}
-function newsItem(n) {
-  const li = el("li", "", ""), box = el("div", "", ""), line = el("p", "name", ""); line.append(link(n.title, n.url));
-  box.append(line, el("p", "soft", [n.city, n.start ? "Dates in headline: " + when(n) : "Date not in headline", n.source].join(" · "))); li.append(box); return li;
-}
-function row(e) {
-  const r = rate(e);
-  const li = el("li", "", ""), left = el("div", "", ""), mid = el("div", "", ""), s = el("select", "", "");
-  left.append(el("div", "when", when(e)));
-  if (e.added && today() - day(e.added) < 14 * 864e5) left.append(el("div", "soft tag", "New"));
-  left.append(el("div", "soft", "Score " + r.points));
-  if (e.fit === "High") left.append(el("div", "soft tag", "High priority"));
-  mid.append(el("div", "name", e.name), el("p", "", [e.city, e.venue].filter(Boolean).join(", ")), el("p", "soft", "Who will be there: " + e.who + "."));
-  if (e.organiser || e.contact) mid.append(el("p", "soft", (e.organiser ? "Organiser: " : "Contact: ") + [e.organiser, e.contact].filter(Boolean).join(" · ")));
-  if (e.note) mid.append(el("p", "soft", e.note + "."));
-  for (const c of data.events.changes || []) if (c.name === e.name && today() - day(c.on) < 14 * 864e5) mid.append(el("p", "hot", `Changed ${short(day(c.on))}: ${c.what}.`));
-  const p = planOf(e), met = people().filter(x => x.event === e.name).length;
-  if (p.owner || p.result || met) mid.append(el("p", "soft tag", [p.owner && "Owner: " + p.owner, p.result, met && `${met} met`].filter(Boolean).join(" · ")));
-  const foot = el("p", "soft", e.official ? "Date checked with the organiser or host · " : "Date from a listing, confirm before you book · ");
-  foot.append(link("Event page", e.url), " · ", link("Find exhibitors", search(e.name + " " + e.city + " exhibitor list")), " · ",
-    link("Find organiser contact", search(e.name + " " + e.city + " organiser contact email phone")));
-  mid.append(foot, plan(e, r));
-  s.ariaLabel = "Status for " + e.name;
-  for (const [v, t] of [["", "To decide"], ["Going", "Going"], ["Contacted", "Contacted"], ["Skipped", "Skipped"]]) s.add(new Option(t, v));
-  s.value = evMarks[e.name] || "";
-  s.onchange = () => { change("plans", e.name, {status: s.value}); drawEvents(); drawReport() };
-  li.append(left, mid, s); return li;
-}
-function drawEvents() {
-  if (!data.events) { $("evMeta").textContent = "The events could not be loaded in this update."; return }
-  for (const [i, key] of [["evCity", "city"], ["evKind", "kind"]]) {
-    const have = [...$(i).options].map(o => o.value);
-    for (const v of [...new Set(events().map(e => e[key]))].sort()) if (!have.includes(v)) $(i).add(new Option(v));
-  }
-  cache = {};
-  const rows = shownEvents(), groups = new Map(), best = $("evSort").value === "best";
-  if (best) rows.sort((a, b) => rate(b).points - rate(a).points);
-  const news = data.events.news || [];
-  $("evNews").hidden = !news.length;
-  $("evNews").firstChild.textContent = `Just spotted in the news (${news.length}), not checked yet`;
-  $("evNews").lastChild.replaceChildren(...news.map(newsItem));
-  for (const e of rows) { const m = best ? "Best first" : month(e); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(e) }
-  $("evList").replaceChildren(...[...groups].flatMap(([m, list]) => { const ul = el("ul", "", ""); ul.append(...list.map(row)); return [el("h2", "", m), ul] }));
-  $("evNone").hidden = !!rows.length;
-  $("evSources").textContent = data.events.sources ? "Sources checked: " + data.events.sources.join(", ") + "." : "";
-  $("evMeta").textContent = `${rows.length} upcoming events. Dates last checked ${day(data.events.checked).toLocaleDateString("en-IN", {day: "numeric", month: "long", year: "numeric"})}. New events are added every 3 days. ${data.sheet?.post ? "" : " Your notes stay in this browser."}`;
-}
-function show(tab) {
-  for (const [t, b] of [["signals", "tabSignals"], ["events", "tabEvents"], ["report", "tabReport"]]) { $(t).hidden = t !== tab; $(b).ariaPressed = String(t === tab) }
-}
-// Events in one city within a week of each other, best groups first.
-function trips(list) {
-  const out = [];
-  for (const city of new Set(list.map(e => e.city))) {
-    let group = [];
-    const close = () => { if (group.length > 1) out.push(group); group = [] };
-    for (const e of list.filter(x => x.city === city && x.end)) {
-      if (group.length && day(e.start) - day(group[0].start) > 6 * 864e5) close();
-      group.push(e);
-    }
-    close();
-  }
-  const worth = g => g.map(e => rate(e).points).sort((a, b) => b - a).slice(0, 3).reduce((a, b) => a + b, 0);
-  return out.sort((a, b) => worth(b) - worth(a)).slice(0, 5);
-}
-function inReport() {
-  const last = add(today(), +$("rpDays").value);
-  return events().filter(e => !past(e) && e.end && day(e.start) <= last && evMarks[e.name] !== "Skipped" && (!$("rpCity").value || e.city === $("rpCity").value));
-}
-const byScore = list => [...list].sort((a, b) => rate(b).points - rate(a).points);
-const leads = () => data.rows.filter(r => r.company && marks[id(r)] !== "Skipped");
-function drawReport() {
-  if (!data.events) { $("rpMeta").textContent = "The events could not be loaded in this update."; return }
-  cache = {};
-  const have = [...$("rpCity").options].map(o => o.value);
-  for (const c of [...new Set(events().map(e => e.city))].sort()) if (!have.includes(c)) $("rpCity").add(new Option(c));
-  const list = inReport(), top = byScore(list).slice(0, 10), out = [];
-  const part = (title, items) => { if (!items.length) return; const ul = el("ul", "", "");
-    ul.append(...items.map(([name, ...rest]) => { const li = el("li", "", ""), box = el("div", "", ""); box.append(el("div", "name", name), ...rest.filter(Boolean).map(t => el("p", "soft", t))); li.append(box); return li }));
-    out.push(el("h2", "", title), ul) };
-  const stats = el("div", "stats", "");
-  for (const [n, label] of [[list.length, "events"], [list.filter(e => e.fit === "High").length, "high priority events"], [list.filter(e => e.kind === "HR and work").length, "HR and work events"],
-    [list.filter(e => evMarks[e.name] === "Going").length, "marked Going"], [leads().filter(r => r.priority === "A").length, "priority A companies"]]) {
-    const d = el("div", "", ""); d.append(el("b", "", n), label); stats.append(d);
-  }
-  for (const [n, label] of [[people().length, "people met"], [late().length, "follow-ups due"], [Object.values(team.plans).filter(p => p.result === "Order or enquiry").length, "orders or enquiries"]]) {
-    const d = el("div", "", ""); d.append(el("b", "", n), label); stats.append(d);
-  }
-  out.push(stats);
-  const teamParts = teamReport().filter(([, items]) => items.length).map(([title, items]) => { const ul = el("ul", "", ""); ul.append(...items.map(x => { const li = el("li", "", ""); li.append(x); return li })); return [el("h2", "", title), ul] });
-  out.push(...teamParts[0]);
-  const chosen = list.filter(e => evMarks[e.name] === "Going"), focus = chosen.length ? chosen : top;
-  const week = add(today(), 7), todo = focus.flatMap(e => steps(e).filter(([d]) => d <= week).slice(0, 1).map(([d, t]) => [d, e, t])).sort((a, b) => a[0] - b[0]);
-  part(chosen.length ? "Do this week for events you marked Going" : "Do this week for the best events", todo.map(([d, e, t]) => [`${+d === +today() ? "Now" : short(d)}: ${e.name}`, t + ".", e.contact && "Contact: " + e.contact]));
-  part("Best events to attend", top.map(e => { const r = rate(e); return [`${e.name} · score ${r.points}`, [when(e), e.city, e.venue].filter(Boolean).join(" · "), "Who will be there: " + e.who + ".", (e.official ? "" : "Confirm the date first. ") + "Why: " + r.why.join(", ") + "."] }));
-  part("Trips that cover several events", trips(list).map(g => [`${g[0].city}, ${short(day(g[0].start))} to ${short(day(g.map(e => e.end).sort().at(-1)))}: ${g.length} events`, byScore(g).slice(0, 5).map(e => `${e.name} (${when(e)})`).join("; ") + "."]));
-  part("Companies to contact first", leads().slice(0, 10).map(r => [`${r.company} · priority ${r.priority}`, r.signals.join(" + ") + ". " + r.title]));
-  const cities = new Map(); for (const e of list) cities.set(e.city, (cities.get(e.city) || 0) + 1);
-  part("Events by city", [...cities].sort((a, b) => b[1] - a[1]).map(([c, n]) => [`${c}: ${n}`]));
-  part("Just spotted in the news, not checked yet", (data.events.news || []).filter(n => !$("rpCity").value || n.city === $("rpCity").value).slice(0, 10).map(n => [n.title, [n.city, n.start && when(n), n.source].filter(Boolean).join(" · ")]));
-  $("rpOut").replaceChildren(...out, ...teamParts.slice(1).flat());
-  showSync();
-  $("rpMeta").textContent = `${$("rpCity").value || "South India"}, ${short(today())} to ${short(add(today(), +$("rpDays").value))}. Events without a confirmed date are left out. Signals updated ${new Date(data.updated).toLocaleString("en-IN")}.`;
-}
-async function refresh() {
-  $("re").disabled = true; $("re").textContent = "Refreshing…";
-  try { await open_(pass); draw(); drawEvents(); drawReport(); resend() } catch { $("meta").textContent = "Could not refresh. Check your connection and try again." }
-  $("re").disabled = false; $("re").textContent = "Refresh";
-}
-function start() {
-  setInterval(refresh, 30 * 60 * 1000);
-  $("login").hidden = true; $("app").hidden = false; draw(); drawEvents(); drawReport(); resend(); sync();
-  if (["#events", "#report"].includes(location.hash)) show(location.hash.slice(1));
-}
-$("login").querySelector("form").onsubmit = async e => {
-  e.preventDefault(); $("err").textContent = "Opening…";
-  try { await open_($("pw").value); $("pw").value = ""; start() } catch (x) { $("err").textContent = x.message }
-};
-$("re").onclick = refresh;
-for (const i of ["q", "place", "sort"]) $(i).oninput = () => { limit = 15; draw() };
-$("st").oninput = () => { limit = 15; if ($("st").value !== "open") cat = "all"; draw() };
-$("due").lastChild.onclick = () => { $("st").value = "due"; $("st").oninput() };
-$("more").onclick = () => { limit += 15; draw() };
-for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt", "evSort"]) $(i).oninput = drawEvents;
-for (const i of ["rpDays", "rpCity"]) $(i).oninput = drawReport;
-$("tabSignals").onclick = () => show("signals");
-$("tabEvents").onclick = () => show("events");
-$("tabReport").onclick = () => { drawReport(); show("report") };
-function download(name, cols, rows) {
-  const cell = v => '"' + String(v ?? "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const text = "\ufeff" + [cols, ...rows.map(r => cols.map(c => r[c]))].map(r => r.map(cell).join(",")).join("\r\n");
-  save(name, text, "text/csv");
-}
-function save(name, text, type) {
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], {type}));
-  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-const LEAD_COLS = ["priority", "score", "company", "signals", "why", "title", "source", "date", "url", "find_contact"];
-const EVENT_COLS = ["name", "score", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url", "status", "owner", "follow", "result", "notes"];
-const eventRows = list => list.map(e => ({...e, score: rate(e).points, status: evMarks[e.name] || "To decide", owner: planOf(e).owner, follow: planOf(e).follow, result: planOf(e).result, notes: planOf(e).note}));
-$("csv").onclick = () => download("buying-signals.csv", ["company", "status", "follow_up", "message", "places", ...LEAD_COLS.filter(c => c !== "company")],
-  shown().map(r => ({...r, status: marks[id(r)] || "To review", follow_up: r.follow, message: r.sheet?.line, places: (r.places || []).join(", ")})));
-$("evCsv").onclick = () => download("south-india-events.csv", EVENT_COLS, eventRows(shownEvents()));
-$("rpEvents").onclick = () => download("events-report.csv", EVENT_COLS, eventRows(byScore(inReport())));
-$("rpLeads").onclick = () => download("companies-report.csv", LEAD_COLS, leads());
-$("rpIcs").onclick = () => { const going = inReport().filter(e => evMarks[e.name] === "Going"); calendar(going.length ? going : byScore(inReport()).slice(0, 10), "events.ics") };
-$("rpPdf").onclick = () => print();
-</script>
+<script src="app.js"></script>
 <script src="team.js"></script>
+<script src="settings.js"></script>
 </html>

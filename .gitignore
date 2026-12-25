@@ -2,3 +2,6 @@ site/
 out/
 __pycache__/
 *.csv
+build/
+.wrangler/
+.dev.vars

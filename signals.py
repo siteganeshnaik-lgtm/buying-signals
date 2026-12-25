@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Find public buying signals, score them, and build the web app's data file.
 
-  SITE_PASSWORD=... python3 signals.py     builds site/ with encrypted data, ready to publish
+  SITE_PASSWORD=... python3 signals.py     writes build/payload.json for the app's server (see publish.py)
   python3 signals.py --csv signals.csv     writes a plain spreadsheet instead
 
 Needs Python 3.11+. Building the site also needs the `cryptography` package.
 """
-import argparse, base64, csv, html, json, math, os, re, shutil, sys, time, tomllib
+import argparse, base64, csv, html, json, math, os, re, sys, time, tomllib
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -332,7 +332,7 @@ def add_sheet(rows, answer):
     for r, extra in zip(named, answer.get("rows", [])):
         r["sheet"] = extra
     return rows + [{"score": 0, "priority": "C", "signals": [], "why": "", "title": "", "url": "", "source": "Your sheet", "find_contact": "",
-                    "places": [], "early": False, "date": datetime.now(timezone.utc).isoformat()} | k for k in answer.get("kept", [])]
+                    "places": [], "early": False, "date": ""} | k for k in answer.get("kept", [])]
 
 
 def write_csv(rows, path):
@@ -396,10 +396,6 @@ def main():
     if args.csv:
         write_csv(rows, args.csv)
         return 0
-    site = Path("site")
-    site.mkdir(exist_ok=True)
-    shutil.copy("web/index.html", site)
-    shutil.copy("web/team.js", site)
     payload = {"updated": now.isoformat(), "hot": cfg["score"]["hot"], "failed": len(errors), "rows": rows, "events": load_events(now=now)}
     if sheet := os.environ.get("SHEET_WEBHOOK", "").strip():
         problem, answer = send_to_sheet(rows, sheet)
@@ -407,7 +403,12 @@ def main():
         if "rows" in answer:
             # The address is stored inside the encrypted file, so the signed-in app can save a status to the sheet.
             payload |= {"rows": add_sheet(rows, answer), "sheet": {"open": answer.get("url", ""), "post": sheet}}
-    (site / "data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
+    # For publish.py, which sends it to the app's server. Never publish this folder: it is not encrypted.
+    Path("build").mkdir(exist_ok=True)
+    Path("build/payload.json").write_text(json.dumps(payload))
+    # For the old address on GitHub Pages, until everyone has moved.
+    Path("site").mkdir(exist_ok=True)
+    Path("site/data.json").write_text(json.dumps(encrypt(json.dumps(payload).encode(), password)))
     return 0
 
 

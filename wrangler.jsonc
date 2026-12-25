@@ -1,8 +1,11 @@
 {
-  // Publishes the finished page in site/ to Cloudflare. The workflow "Update signals" runs it.
+  // The app: the page in web/ and its server in worker/. The workflow "Update signals" publishes it.
   "name": "buying-signals",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./site" },
+  "assets": { "directory": "./web", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
   "workers_dev": true,
   "preview_urls": false
 }

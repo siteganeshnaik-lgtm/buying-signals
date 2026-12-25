@@ -1,9 +1,8 @@
-// Team notes for events: owner, notes, result, people met and follow-ups. Uses the helpers in index.html.
-// Everything is kept in this browser. It is also shared through the team's Google Sheet when data.sheet.post holds its address.
-let team = {plans: {}, people: {}, members: {}}, me = localStorage.me || "", lessons = null, syncState = "", pipeline = null, syncing = false;
-try { team = {...team, ...JSON.parse(localStorage.team || "{}")} } catch {}
-let unsent = new Set();
-try { unsent = new Set(JSON.parse(localStorage.unsent || "[]")) } catch {}
+// Team notes for events: owner, notes, result, people met and follow-ups. Uses the helpers in app.js.
+// They are kept on the app's server, so everyone who signs in sees them. A copy here covers times without a connection.
+let team = {plans: {}, people: {}, members: {}, ...kept.get("team", {})}, me = "", lessons = null, syncState = "", pipeline = null, syncing = false;
+try { me = localStorage.me || "" } catch {}
+let unsent = new Set(kept.get("unsent", []));
 // Marks made before team notes existed.
 for (const [name, status] of Object.entries(evMarks)) if (status && !team.plans[name]) { team.plans[name] = {status, at: 1}; unsent.add("plans|" + name) }
 const RESULTS = ["Order or enquiry", "Good contacts", "Not useful"];
@@ -11,8 +10,7 @@ const openPlans = new Set(), drafts = {};
 
 function keep() {
   for (const [name, p] of Object.entries(team.plans)) evMarks[name] = p.status || "";
-  localStorage.team = JSON.stringify(team); localStorage.eventMarks = JSON.stringify(evMarks);
-  localStorage.unsent = JSON.stringify([...unsent]); lessons = null;
+  kept.set("team", team); kept.set("eventMarks", evMarks); kept.set("unsent", [...unsent]); lessons = null;
 }
 let timer;
 function change(kind, key, values) {
@@ -29,15 +27,12 @@ const members = () => Object.entries(team.members).filter(([, m]) => !m.gone).ma
 const names = () => [...new Set([...members().map(m => m.name), ...Object.values(team.plans).map(p => p.owner), ...people().map(p => p.owner)].filter(Boolean))].sort();
 
 async function sync() {
-  if (!data?.sheet?.post || syncing) return;
+  if (!data || syncing) return;
   syncing = true;
   const sent = [...unsent].map(k => { const [kind, ...rest] = k.split("|"), key = rest.join("|"); return {k, kind, key, value: team[kind][key]} }).filter(x => x.value).slice(0, 200);
   try {
     const pack = kind => sent.filter(x => x.kind === kind).map(x => ({...x.value, key: x.key}));
-    // Plain text, because Google's script cannot answer the check browsers make before sending JSON.
-    const res = await fetch(data.sheet.post, {method: "POST", body: JSON.stringify({team: {plans: pack("plans"), people: pack("people"), members: pack("members")}})});
-    const answer = await res.json();
-    if (!answer.ok || !answer.team) throw Error("The sheet did not accept the notes");
+    const answer = await api("/team", {plans: pack("plans"), people: pack("people"), members: pack("members")});
     for (const x of sent) if (team[x.kind][x.key].at === x.value.at) unsent.delete(x.k);
     let fresh = false;
     for (const kind of Object.keys(team)) for (const {key, ...value} of answer.team[kind] || []) {
@@ -45,15 +40,18 @@ async function sync() {
       if (unsent.has(kind + "|" + key) || (mine && mine.at > value.at)) continue;
       if (JSON.stringify(mine) !== JSON.stringify(value)) { team[kind][key] = value; fresh = true }
     }
+    // Anything kept only here, for example from the old address, still has to be sent.
+    for (const kind of Object.keys(team)) { const there = new Set(answer.team[kind].map(x => x.key)); for (const key in team[kind]) if (!there.has(key) && team[kind][key].at && !sent.some(x => x.k === kind + "|" + key)) unsent.add(kind + "|" + key) }
+    if (!pipeline) fresh = true;
     pipeline = answer.team.pipeline || null;
-    keep(); syncState = "Shared with your team through the Google Sheet.";
+    keep(); syncState = "Shared with everyone who signs in to this app.";
     if (fresh && !typing()) { drawEvents(); drawReport() }
   } catch { syncState = "Not shared yet. The app will try again by itself." }
   syncing = false; showSync();
   if (unsent.size && syncState.startsWith("Shared")) { clearTimeout(timer); timer = setTimeout(sync, 1500) }
 }
 const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut");
-function showSync() { $("rpSync").textContent = data?.sheet?.post ? syncState || "Connecting to the Google Sheet…" : "Team notes are kept in this browser only." }
+function showSync() { $("rpSync").textContent = syncState || "Getting the team's notes…" }
 
 // What the team's own choices and results say about a type of event or a city.
 const worth = (name, p) => ({"Order or enquiry": 4, "Good contacts": 2, "Not useful": -3}[p.result] ?? {Going: 1, Contacted: 1, Skipped: -1}[p.status] ?? 0)
@@ -160,7 +158,7 @@ function teamReport() {
     const slow = met.filter(p => !p.done && p.next && day(p.next) < today()).length;
     return text([n, members().find(m => m.name === n)?.role.toLowerCase()].filter(Boolean).join(", "), `${own.filter(p => p.status !== "Skipped").length} events, ${met.length} people met, ${met.filter(p => p.done).length} followed up` + (slow ? `, ${slow} late` : "") + ".") })]);
   if (pipeline) {
-    parts.push(["Company pipeline from the Google Sheet", [text(Object.entries(pipeline.status).map(([s, n]) => `${s}: ${n}`).join(" · "))]]);
+    parts.push(["Company pipeline", [text(Object.entries(pipeline.status).map(([s, n]) => `${s}: ${n}`).join(" · "))]]);
     parts.push(["Signals that bring replies", Object.entries(pipeline.signals).filter(([, s]) => s.tried >= 3).sort((a, b) => b[1].good / b[1].tried - a[1].good / a[1].tried)
       .map(([name, s]) => text(name, `${s.good} of ${s.tried} contacted companies replied or went further.`))]);
   }
@@ -173,10 +171,10 @@ function summary() {
   const list = inReport(), going = list.filter(e => evMarks[e.name] === "Going"), pick = going.length ? going : byScore(list).slice(0, 3), met = people();
   return [`Events update, ${short(today())}`, `${going.length} events marked Going in the next ${$("rpDays").value} days. ${met.length} people met, ${met.filter(p => !p.done && p.next && day(p.next) < today()).length} follow-ups late.`,
     going.length ? "Going to:" : "Best events coming up:", ...pick.slice(0, 5).map(e => `- ${e.name}, ${e.city}, ${when(e)}${e.official ? "" : " (date to confirm)"}${planOf(e).owner ? ", " + planOf(e).owner : ""}`),
-    "Companies to contact first:", ...leads().slice(0, 5).map(r => `- ${r.company}: ${r.signals.join(", ").toLowerCase()}`)].join("\n");
+    "Companies to contact first:", ...toContact().slice(0, 5).map(r => `- ${r.company}: ${r.signals.join(", ").toLowerCase()}`)].join("\n");
 }
 const PEOPLE_COLS = ["name", "company", "role", "phone", "email", "event", "owner", "next", "done", "note"];
-$("me").onchange = () => { me = localStorage.me = $("me").value; drawReport() };
+$("me").onchange = () => { me = $("me").value; try { localStorage.me = me } catch {} drawReport() };
 $("teamForm").onsubmit = s => {
   s.preventDefault();
   const name = $("teamName").value.trim().replace(/\s+/g, " "); if (!name) return;

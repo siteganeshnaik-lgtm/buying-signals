@@ -1,0 +1,423 @@
+// The app's server: sign-in, settings, shared notes, and the API and webhooks for CRMs.
+// Everything is stored in one Durable Object in the owner's Cloudflare account. The page itself is the static files in web/.
+import { DurableObject } from "cloudflare:workers";
+import { openapi } from "./openapi.js";
+
+export default {
+  async fetch(request, env) {
+    if (!new URL(request.url).pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+    return env.STORE.get(env.STORE.idFromName("main")).fetch(request);
+  },
+};
+
+const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const STATUSES = ["To review", "Contacted", "Replied", "Meeting", "Quoted", "Won", "Lost", "Skipped"];
+const ACTIVE = ["Contacted", "Replied", "Meeting", "Quoted"];
+const LOGOUT = [0, 15, 30, 60, 240, 480, 1440, 10080, 43200];   // minutes without use; 0 is never
+const HOOK_EVENTS = ["lead.created", "lead.status_changed", "person.saved"];
+const RETRY = [1, 5, 30, 120, 720];                             // minutes between tries of a webhook
+const KINDS = ["plans", "people", "members"];
+const ADMIN_FOR = 12 * HOUR;
+
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+const sha = async s => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+const random = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1)); return d === 0 };
+const text = (v, max = 200) => String(v ?? "").trim().slice(0, max);
+const fromSheet = s => s === "Skip" ? "Skipped" : STATUSES.slice(1).includes(s) ? s : "";
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), {status, headers: {
+  "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers}});
+const isoDay = ms => new Date(ms + 5.5 * HOUR).toISOString().slice(0, 10);   // the date in India
+
+class Refused extends Error { constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra } }
+
+export class Store extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql; this.calls = new Map();
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+      CREATE TABLE IF NOT EXISTS leads(id TEXT PRIMARY KEY, data TEXT, sheet TEXT, status TEXT, status_at INTEGER, follow TEXT, pending INTEGER, live INTEGER, first INTEGER, changed INTEGER);
+      CREATE TABLE IF NOT EXISTS team(kind TEXT, key TEXT, data TEXT, at INTEGER, PRIMARY KEY(kind, key));
+      CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, team TEXT, made INTEGER, seen INTEGER, admin_until INTEGER, agent TEXT);
+      CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, name TEXT, hash TEXT UNIQUE, hint TEXT, private INTEGER, write INTEGER, made INTEGER, used INTEGER);
+      CREATE TABLE IF NOT EXISTS hooks(id TEXT PRIMARY KEY, name TEXT, url TEXT, auth TEXT, secret TEXT, events TEXT, private INTEGER, paused INTEGER, made INTEGER, last INTEGER, result TEXT);
+      CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, hook TEXT, body TEXT, tries INTEGER, due INTEGER);
+      CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, what TEXT);
+      CREATE TABLE IF NOT EXISTS tries(who TEXT, at INTEGER);`);
+  }
+
+  all(q, ...a) { return this.sql.exec(q, ...a).toArray() }
+  get(k, other = null) { const [r] = this.all("SELECT v FROM kv WHERE k = ?", k); return r ? JSON.parse(r.v) : other }
+  set(k, v) { this.sql.exec("INSERT OR REPLACE INTO kv VALUES(?, ?)", k, JSON.stringify(v)) }
+  note(what) { this.sql.exec("INSERT INTO log(at, what) VALUES(?, ?)", Date.now(), what); this.sql.exec("DELETE FROM log WHERE id <= (SELECT max(id) FROM log) - 200") }
+
+  async fetch(request) {
+    const url = new URL(request.url), path = url.pathname.slice(4), way = request.method + " " + path;
+    try {
+      if (path === "/v1/openapi.json") return json(openapi(url.origin));
+      if (path.startsWith("/v1/")) return await this.api(request, url, path.slice(3));
+      if (way === "POST /ingest") return await this.ingest(request);
+      // The app's own calls. Another site cannot make them with this browser's sign-in.
+      if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) throw new Refused(403, "This call must come from the app.");
+      if (way === "POST /login") return await this.login(request);
+      const me = await this.session(request);
+      const route = {
+        "GET /me": () => json(this.me(me)), "POST /touch": () => json({ok: true}), "POST /logout": () => this.logout(me),
+        "GET /data": () => json(this.data()), "POST /status": async () => json(await this.mark(await this.body(request))),
+        "POST /team": async () => json(this.team(await this.body(request))),
+        "POST /admin/setup": async () => this.adminSetup(me, await this.body(request)),
+        "POST /admin/unlock": async () => this.adminUnlock(me, request),
+      }[way];
+      if (route) return await route();
+      if (path === "/admin" || path.startsWith("/admin/")) {
+        if (!(me.admin_until > Date.now())) throw new Refused(403, "Enter the admin password first.", {admin: false});
+        return await this.admin(me, way, request);
+      }
+      throw new Refused(404, "Not found.");
+    } catch (e) {
+      if (e instanceof Refused) return json({error: e.message, ...e.extra}, e.status, e.headers);
+      console.error(e.name, e.message);
+      return json({error: "Something went wrong on the server. Try again."}, 500);
+    }
+  }
+
+  async body(request) {
+    try { const b = await request.json(); if (b && typeof b === "object") return b } catch {}
+    throw new Refused(400, "The request must be JSON.");
+  }
+
+  // ---- Signing in. The browser stretches the password first (PBKDF2, 600,000 rounds), so the password itself is never sent.
+  guard(request) {
+    const who = request.headers.get("CF-Connecting-IP") || "local", since = Date.now() - 15 * MIN;
+    this.sql.exec("DELETE FROM tries WHERE at < ?", since);
+    if (this.all("SELECT count(*) n FROM tries WHERE who = ?", who)[0].n >= 10) throw new Refused(429, "Too many wrong passwords. Wait 15 minutes and try again.");
+    return () => this.sql.exec("INSERT INTO tries VALUES(?, ?)", who, Date.now());
+  }
+  async isAdmin(proof) { const a = this.get("admin"); return !!a && same(await sha(a.salt + proof), a.hash) }
+
+  async login(request) {
+    const wrong = this.guard(request), {proof} = await this.body(request);
+    if (!this.env.TEAM_HASH) throw new Refused(503, "The app is still being set up. Try again in a few minutes.");
+    const isTeam = same(await sha(text(proof)), this.env.TEAM_HASH), admin = !isTeam && await this.isAdmin(text(proof));
+    if (!isTeam && !admin) { wrong(); throw new Refused(401, "That password is not right.") }
+    const token = random(32), now = Date.now();
+    this.sql.exec("INSERT INTO sessions VALUES(?, ?, ?, ?, ?, ?)", await sha(token), this.env.TEAM_HASH, now, now, admin ? now + ADMIN_FOR : 0, text(request.headers.get("User-Agent")));
+    this.note(admin ? "Signed in with the admin password" : "Signed in");
+    return json({ok: true}, 200, {"Set-Cookie": `__Host-session=${token}; Path=/; Max-Age=15552000; Secure; HttpOnly; SameSite=Strict`});
+  }
+  async session(request) {
+    const token = /(?:^|;\s*)__Host-session=([0-9a-f]{64})/.exec(request.headers.get("Cookie") || "")?.[1];
+    if (!token) throw new Refused(401, "Please sign in.");
+    const hash = await sha(token), [s] = this.all("SELECT * FROM sessions WHERE hash = ?", hash);
+    if (!s) throw new Refused(401, "You were signed out.");
+    const limit = this.settings().logout * MIN || 180 * DAY, now = Date.now();
+    if (now - s.seen > limit || s.team !== this.env.TEAM_HASH) {
+      this.sql.exec("DELETE FROM sessions WHERE hash = ?", hash);
+      throw new Refused(401, s.team !== this.env.TEAM_HASH ? "The app password was changed. Sign in with the new one." : "You were signed out because the app was not used for a while.");
+    }
+    // Only real use keeps a session alive. The page's own background updates do not send this header.
+    if (request.headers.get("X-Active")) { this.sql.exec("UPDATE sessions SET seen = ? WHERE hash = ?", now, hash); s.seen = now }
+    return s;
+  }
+  settings() { return {logout: 10080, ...this.get("settings", {})} }
+  me(s) { return {admin: s.admin_until > Date.now(), adminSet: !!this.get("admin"), logout: this.settings().logout, idle: Date.now() - s.seen} }
+  logout(s) {
+    this.sql.exec("DELETE FROM sessions WHERE hash = ?", s.hash);
+    return json({ok: true}, 200, {"Set-Cookie": "__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
+  }
+  async saveAdmin(proof) {
+    if (!/^[0-9a-f]{64}$/.test(proof || "")) throw new Refused(400, "Choose a password first.");
+    if (same(await sha(proof), this.env.TEAM_HASH)) throw new Refused(400, "Choose a password that is different from the app password.");
+    const salt = random(16); this.set("admin", {salt, hash: await sha(salt + proof)});
+  }
+  async adminSetup(s, {proof}) {
+    if (this.get("admin")) throw new Refused(409, "An admin password is already set.");
+    await this.saveAdmin(proof);
+    this.sql.exec("UPDATE sessions SET admin_until = ? WHERE hash = ?", Date.now() + ADMIN_FOR, s.hash);
+    this.note("Admin password set"); return json({ok: true});
+  }
+  async adminUnlock(s, request) {
+    const wrong = this.guard(request), {proof} = await this.body(request);
+    if (!await this.isAdmin(text(proof))) { wrong(); this.note("Wrong admin password"); throw new Refused(401, "That admin password is not right.", {admin: false}) }
+    this.sql.exec("UPDATE sessions SET admin_until = ? WHERE hash = ?", Date.now() + ADMIN_FOR, s.hash);
+    return json({ok: true});
+  }
+
+  // ---- What the app shows
+  row(l) {
+    return {...JSON.parse(l.data), sheet: JSON.parse(l.sheet || "{}"), id: l.id, status: l.status, follow: l.follow, first: l.first};
+  }
+  data() {
+    const rows = this.all("SELECT * FROM leads WHERE live = 1 OR status IN ('Contacted', 'Replied', 'Meeting', 'Quoted')").map(l => this.row(l))
+      .sort((a, b) => b.score - a.score || (b.date || "").localeCompare(a.date || ""));
+    const sheet = this.get("sheet");
+    return {updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false)};
+  }
+
+  async mark({id, status}) {
+    status = status === "To review" ? "" : text(status);
+    if (status && !STATUSES.includes(status)) throw new Refused(400, "Status must be one of: " + STATUSES.join(", ") + ".");
+    const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id));
+    if (!l) throw new Refused(404, "That company is no longer in the list.");
+    const now = Date.now();
+    if (l.status !== status) {
+      const soon = isoDay(now + 3 * DAY), follow = status === "Contacted" && !(l.follow > isoDay(now)) ? soon : l.follow;
+      this.sql.exec("UPDATE leads SET status = ?, status_at = ?, follow = ?, pending = 1, changed = ? WHERE id = ?", status, now, follow, now, l.id);
+      this.emit("lead.status_changed", {...l, status, follow, changed: now}, {previous_status: l.status || "To review"});
+    }
+    const saved = await this.toSheet(l.id), [after] = this.all("SELECT * FROM leads WHERE id = ?", l.id);
+    return {ok: true, status: after.status, follow: after.follow, sheet: saved};
+  }
+  /** Save a lead's status in the Google Sheet. If that fails it stays pending, and the next update tries again. */
+  async toSheet(id) {
+    const sheet = this.get("sheet"), [l] = this.all("SELECT * FROM leads WHERE id = ?", id), company = JSON.parse(l.data).company;
+    if (!sheet?.post || !company) return null;
+    try {
+      const r = await fetch(sheet.post, {method: "POST", signal: AbortSignal.timeout(20e3), body: JSON.stringify({status: {company, status: l.status === "Skipped" ? "Skip" : l.status || "New"}})});
+      const answer = await r.json();
+      if (!answer.ok) return false;
+      this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", answer.follow || l.follow, id, l.status);
+      return true;
+    } catch { return false }
+  }
+
+  team(sent) {
+    for (const kind of KINDS) for (const x of (Array.isArray(sent[kind]) ? sent[kind] : []).slice(0, 300)) {
+      const {key, ...value} = x || {}, body = JSON.stringify(value);
+      if (typeof key !== "string" || !key || key.length > 300 || !(Number(value.at) > 0) || body.length > 5000) continue;
+      const [old] = this.all("SELECT data, at FROM team WHERE kind = ? AND key = ?", kind, key);
+      if (old && (old.at > value.at || old.data === body)) continue;
+      this.sql.exec("INSERT OR REPLACE INTO team VALUES(?, ?, ?, ?)", kind, key, body, Number(value.at));
+      if (kind === "people" && !value.gone) this.emit("person.saved", {key, ...value});
+    }
+    const out = {plans: [], people: [], members: []};
+    for (const r of this.all("SELECT * FROM team")) out[r.kind]?.push({...JSON.parse(r.data), key: r.key});
+    const status = {}, signals = {};
+    for (const l of this.all("SELECT data, status FROM leads")) {
+      const s = l.status || "To review"; status[s] = (status[s] || 0) + 1;
+      if (!l.status || l.status === "Skipped") continue;
+      for (const x of JSON.parse(l.data).signals || []) { const n = signals[x] ||= {tried: 0, good: 0}; n.tried++; if (["Replied", "Meeting", "Quoted", "Won"].includes(l.status)) n.good++ }
+    }
+    return {ok: true, team: {...out, pipeline: {status, signals}}};
+  }
+
+  // ---- The hourly update from GitHub
+  async ingest(request) {
+    const key = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
+    if (!this.env.INGEST_KEY || !same(await sha(key), await sha(this.env.INGEST_KEY))) throw new Refused(401, "Wrong key.");
+    const sent = await this.body(request);
+    if (sent.reset_admin) { this.sql.exec("DELETE FROM kv WHERE k = 'admin'"); this.sql.exec("UPDATE sessions SET admin_until = 0"); this.note("Admin password removed from GitHub"); return json({ok: true}) }
+    if (!Array.isArray(sent.rows) || !sent.rows.length || !Date.parse(sent.updated)) throw new Refused(400, "No companies were sent.");
+    const at = Date.parse(sent.updated), now = Date.now(), firstRun = this.get("updated") === null;
+    if (at < Date.parse(this.get("updated") || 0)) return json({ok: true, skipped: "older than the current data"});
+    const rows = [];
+    for (const r of sent.rows) rows.push([(await sha(text(r.company || r.title, 500).toLowerCase())).slice(0, 16), r]);
+    let added = 0;
+    this.ctx.storage.transactionSync(() => {
+      const old = new Map(this.all("SELECT * FROM leads").map(l => [l.id, l])), seen = new Set();
+      for (const [id, {sheet, ...r}] of rows) {
+        if (seen.has(id)) continue; seen.add(id);
+        const o = old.get(id), known = sheet && Object.keys(sheet).length > 0, mine = o && (o.pending || o.status_at > at);
+        // A company known only from the sheet has no headline of its own any more, so keep the one we had.
+        const data = JSON.stringify(o && !r.date ? JSON.parse(o.data) : r), sheetText = known ? JSON.stringify(sheet) : o?.sheet || "{}";
+        const status = known && !mine ? fromSheet(sheet.status) : o?.status || "", follow = known && !mine ? sheet.follow || "" : o?.follow || "";
+        if (!o) {
+          this.sql.exec("INSERT INTO leads VALUES(?, ?, ?, ?, ?, ?, 0, 1, ?, ?)", id, data, sheetText, status, at, follow, Date.parse(sheet?.first) || now, now);
+          added++; if (!firstRun && r.date) this.emit("lead.created", {id, data, sheet: sheetText, status, follow, live: 1, first: now, changed: now});
+          continue;
+        }
+        const main = (d, s) => { const x = JSON.parse(d), y = JSON.parse(s); return JSON.stringify([x.title, x.signals, x.priority, x.url, y.line, y.phone, y.email, y.person, y.notes]) };
+        const changed = status !== o.status || follow !== o.follow || !o.live || main(data, sheetText) !== main(o.data, o.sheet) ? now : o.changed;
+        if (changed === o.changed && data === o.data && sheetText === o.sheet) continue;
+        this.sql.exec("UPDATE leads SET data = ?, sheet = ?, status = ?, status_at = ?, follow = ?, live = 1, changed = ? WHERE id = ?", data, sheetText, status, status !== o.status ? at : o.status_at, follow, changed, id);
+        if (status !== o.status) this.emit("lead.status_changed", {...o, data, sheet: sheetText, status, follow, changed}, {previous_status: o.status || "To review"});
+      }
+      for (const [id, o] of old) if (o.live && !seen.has(id)) this.sql.exec("UPDATE leads SET live = 0, changed = ? WHERE id = ?", now, id);
+      this.sql.exec("DELETE FROM leads WHERE live = 0 AND status = '' AND changed < ?", now - 90 * DAY);
+      this.sql.exec("DELETE FROM sessions WHERE seen < ?", now - 180 * DAY);
+      this.set("updated", sent.updated); this.set("failed", sent.failed || 0);
+      if (sent.events) this.set("events", sent.events);
+      if (sent.sheet?.post?.startsWith("https://script.google.com/macros/s/")) this.set("sheet", {open: sent.sheet.open, post: sent.sheet.post});
+      this.set("sheetMissed", !sent.sheet);
+    });
+    this.ctx.waitUntil((async () => { for (const l of this.all("SELECT id FROM leads WHERE pending = 1 LIMIT 15")) await this.toSheet(l.id) })());
+    return json({ok: true, companies: rows.length, added});
+  }
+
+  // ---- Admin settings
+  async admin(me, way, request) {
+    if (way === "GET /admin") return json(this.adminState(me));
+    if (way === "GET /admin/backup") {
+      return json({saved: new Date().toISOString(), leads: this.all("SELECT * FROM leads").map(l => this.lead(l, true)), team: this.team({}).team, events: this.get("events"), settings: this.settings()}, 200,
+        {"Content-Disposition": `attachment; filename="buying-signals-backup-${isoDay(Date.now())}.json"`});
+    }
+    if (request.method !== "POST") throw new Refused(404, "Not found.");
+    const b = await this.body(request), extra = {};
+    const [hook] = way.includes("/hooks/") ? this.all("SELECT * FROM hooks WHERE id = ?", text(b.id)) : [];
+    if (way.includes("/hooks/") && way !== "POST /admin/hooks/add" && !hook) throw new Refused(404, "That connection no longer exists.");
+    switch (way) {
+      case "POST /admin/settings":
+        if (!LOGOUT.includes(b.logout)) throw new Refused(400, "Choose one of the listed times.");
+        this.set("settings", {...this.settings(), logout: b.logout});
+        this.note("Auto logout changed to " + (b.logout ? b.logout + " minutes" : "never")); break;
+      case "POST /admin/password": await this.saveAdmin(b.proof); this.sql.exec("UPDATE sessions SET admin_until = 0 WHERE hash != ?", me.hash); this.note("Admin password changed"); break;
+      case "POST /admin/lock": this.sql.exec("UPDATE sessions SET admin_until = 0 WHERE hash = ?", me.hash); return json({ok: true});
+      case "POST /admin/signout": {
+        if (b.id) this.sql.exec("DELETE FROM sessions WHERE substr(hash, 1, 12) = ?", text(b.id)); else this.sql.exec("DELETE FROM sessions WHERE hash != ?", me.hash);
+        this.note(b.id ? "One device signed out" : "All other devices signed out"); break;
+      }
+      case "POST /admin/keys/add": {
+        const name = text(b.name, 60); if (!name) throw new Refused(400, "Give the key a name, for example the CRM it is for.");
+        const key = "bsk_" + random(24); extra.key = key;
+        this.sql.exec("INSERT INTO keys VALUES(?, ?, ?, ?, ?, ?, ?, 0)", random(6), name, await sha(key), key.slice(-4), b.private ? 1 : 0, b.write ? 1 : 0, Date.now());
+        this.note(`API key "${name}" created`); break;
+      }
+      case "POST /admin/keys/remove": {
+        const [k] = this.all("DELETE FROM keys WHERE id = ? RETURNING name", text(b.id)); if (k) this.note(`API key "${k.name}" removed`); break;
+      }
+      case "POST /admin/hooks/add": {
+        const name = text(b.name, 60), url = text(b.url, 1000), events = HOOK_EVENTS.filter(e => b.events?.includes?.(e)), auth = text(b.auth, 1000);
+        let ok; try { const u = new URL(url); ok = u.protocol === "https:" && !u.username && u.hostname.includes(".") && !/^[\d.]+$|^\[/.test(u.hostname) && u.origin !== new URL(request.url).origin } catch {}
+        if (!name) throw new Refused(400, "Give the connection a name, for example the CRM it is for.");
+        if (!ok) throw new Refused(400, "The address must start with https:// and be a full web address.");
+        if (!events.length) throw new Refused(400, "Choose at least one thing to send.");
+        if (/[^\x20-\x7e]/.test(auth)) throw new Refused(400, "The Authorization value has characters that cannot be sent.");
+        extra.secret = "whs_" + random(24);
+        this.sql.exec("INSERT INTO hooks VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '')", random(6), name, url, auth, extra.secret, JSON.stringify(events), b.private ? 1 : 0, Date.now());
+        this.note(`Connection "${name}" added`); break;
+      }
+      case "POST /admin/hooks/remove": this.sql.exec("DELETE FROM hooks WHERE id = ?", hook.id); this.sql.exec("DELETE FROM outbox WHERE hook = ?", hook.id); this.note(`Connection "${hook.name}" removed`); break;
+      case "POST /admin/hooks/pause": this.sql.exec("UPDATE hooks SET paused = ? WHERE id = ?", b.paused ? 1 : 0, hook.id); if (!b.paused) await this.wake(); this.note(`Connection "${hook.name}" ${b.paused ? "paused" : "switched on"}`); break;
+      case "POST /admin/hooks/test": {
+        const [l] = this.all("SELECT * FROM leads WHERE live = 1 ORDER BY changed DESC LIMIT 1");
+        const example = l ? this.lead(l, hook.private) : {company: "Example Company"};
+        extra.result = await this.deliver(hook, JSON.stringify({event: "test", event_id: random(8), event_at: new Date().toISOString(), ...example})); break;
+      }
+      case "POST /admin/hooks/sendall": {
+        let n = 0; for (const l of this.all("SELECT * FROM leads WHERE live = 1")) { this.queue(hook, "lead.created", this.lead(l, hook.private)); n++ }
+        await this.wake(); extra.queued = n; this.note(`All ${n} current companies sent to "${hook.name}"`); break;
+      }
+      case "POST /admin/hooks/retry": this.sql.exec("UPDATE outbox SET due = ?, tries = 0 WHERE hook = ?", Date.now(), hook.id); await this.wake(); break;
+      default: throw new Refused(404, "Not found.");
+    }
+    return json({ok: true, ...this.adminState(me), ...extra});
+  }
+  adminState(me) {
+    return {
+      settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"),
+      sessions: this.all("SELECT * FROM sessions ORDER BY seen DESC").map(s => ({id: s.hash.slice(0, 12), made: s.made, seen: s.seen, agent: s.agent, here: s.hash === me.hash})),
+      keys: this.all("SELECT id, name, hint, private, write, made, used FROM keys ORDER BY made"),
+      hooks: this.all("SELECT * FROM hooks ORDER BY made").map(({secret, auth, ...h}) => ({...h, events: JSON.parse(h.events), auth: !!auth,
+        waiting: this.all("SELECT count(*) n FROM outbox WHERE hook = ? AND due IS NOT NULL", h.id)[0].n, failed: this.all("SELECT count(*) n FROM outbox WHERE hook = ? AND due IS NULL", h.id)[0].n})),
+      log: this.all("SELECT at, what FROM log ORDER BY id DESC LIMIT 50"),
+    };
+  }
+
+  // ---- Records as other systems see them: flat, with plain names
+  lead(l, all) {
+    const r = JSON.parse(l.data), s = JSON.parse(l.sheet || "{}"), when = ms => ms ? new Date(ms).toISOString() : null;
+    return {
+      id: l.id, company: r.company || "", status: l.status || "To review", priority: r.priority || "", score: r.score || 0, signals: r.signals || [], reason: r.why || "",
+      headline: r.title || "", source: r.source || "", source_url: r.url || "", signal_date: r.date || null, places: r.places || [], not_open_yet: !!r.early,
+      find_contact_url: r.find_contact || "", follow_up: l.follow || null, active: !!l.live, first_seen: when(l.first), updated_at: when(l.changed),
+      ...(all ? {opening_line: s.line || "", phone: s.phone || "", email: s.email || "", contact_linkedin: s.person || "", notes: s.notes || ""} : {}),
+    };
+  }
+  person(p) {
+    return {id: p.key, name: p.name || "", company: p.company || "", job_title: p.role || "", phone: p.phone || "", email: p.email || "", event: p.event || "", owner: p.owner || "",
+      follow_up: p.next || null, followed_up: !!p.done, notes: p.note || "", updated_at: new Date(Number(p.at) || 0).toISOString()};
+  }
+  event(e, plan, all) {
+    return {id: e.name, name: e.name, start: e.start || null, end: e.end || null, city: e.city || "", venue: e.venue || "", type: e.kind || "", audience: e.who || "", organiser: e.organiser || "",
+      organiser_contact: e.contact || "", url: e.url || "", date_checked_with_organiser: !!e.official, high_priority: e.fit === "High",
+      status: plan.status || "To decide", owner: plan.owner || "", follow_up: plan.follow || null, result: plan.result || "", ...(all ? {notes: plan.note || ""} : {})};
+  }
+
+  // ---- The API that a CRM pulls from
+  async api(request, url, path) {
+    const given = request.headers.get("X-API-Key") || (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    const [key] = given ? this.all("SELECT * FROM keys WHERE hash = ?", await sha(given)) : [];
+    if (!key) throw new Refused(401, "Send a valid API key in the X-API-Key header, or as Authorization: Bearer.");
+    const now = Date.now(), minute = Math.floor(now / MIN), c = this.calls.get(key.id);
+    if (c?.minute === minute && c.n >= 120) return json({error: "Too many calls. The limit is 120 a minute."}, 429, {"Retry-After": "60"});
+    this.calls.set(key.id, {minute, n: c?.minute === minute ? c.n + 1 : 1});
+    if (now - key.used > MIN) this.sql.exec("UPDATE keys SET used = ? WHERE id = ?", now, key.id);
+    const q = url.searchParams, [, kind, rawId, more] = path.split("/");
+    let one; try { one = rawId && decodeURIComponent(rawId) } catch { throw new Refused(400, "That id is not valid.") }
+    if (request.method === "GET" && kind === "me") return json({name: key.name, contact_details: !!key.private, can_change_status: !!key.write, data_updated: this.get("updated")});
+    if (kind === "leads" && one && !more) {
+      if (request.method === "PATCH" || request.method === "POST") {
+        if (!key.write) throw new Refused(403, "This key can only read. Create one that may change statuses.");
+        const b = await this.body(request); if (b.status === undefined) throw new Refused(400, "Send a status.");
+        await this.mark({id: one, status: b.status});
+      } else if (request.method !== "GET") throw new Refused(405, "Use GET or PATCH here.");
+      const [l] = this.all("SELECT * FROM leads WHERE id = ?", one); if (!l) throw new Refused(404, "No lead has that id.");
+      return json(this.lead(l, key.private));
+    }
+    if (request.method !== "GET") throw new Refused(405, "Use GET here.");
+    if (one || more) throw new Refused(404, "Not found. See /api/v1/openapi.json.");
+    const since = q.get("updated_since"), from = since ? Date.parse(since) : 0;
+    if (Number.isNaN(from)) throw new Refused(400, "updated_since must be a date and time such as 2026-12-25T00:00:00Z.");
+    const yes = k => ["1", "true", "yes"].includes((q.get(k) || "").toLowerCase()), is = (k, v) => !q.get(k) || q.get(k).toLowerCase() === String(v).toLowerCase();
+    const has = (k, list) => !q.get(k) || list.some(x => x.toLowerCase() === q.get(k).toLowerCase()), find = (...s) => !q.get("search") || s.join(" ").toLowerCase().includes(q.get("search").toLowerCase());
+    let list;
+    if (kind === "leads") {
+      // Companies that left the news are included when asked for, or when catching up on changes.
+      list = this.all("SELECT * FROM leads WHERE changed >= ? ORDER BY changed DESC, id", from).filter(l => l.live || l.status || yes("include_inactive") || since).map(l => this.lead(l, key.private))
+        .filter(l => is("status", l.status) && is("priority", l.priority) && has("signal", l.signals) && has("place", l.places) && find(l.company, l.headline) && (!yes("has_contact") || l.phone || l.email));
+    } else if (kind === "events") {
+      const plans = Object.fromEntries(this.all("SELECT key, data FROM team WHERE kind = 'plans'").map(r => [r.key, JSON.parse(r.data)])), today = isoDay(now);
+      list = (this.get("events")?.events || []).filter(e => yes("include_past") || !e.end || e.end >= today).map(e => this.event(e, plans[e.name] || {}, key.private))
+        .filter(e => is("status", e.status) && is("city", e.city) && find(e.name, e.audience, e.organiser)).sort((a, b) => (a.start || "9").localeCompare(b.start || "9"));
+    } else if (kind === "people") {
+      if (!key.private) throw new Refused(403, "This key may not read contact details. Create one that may.");
+      list = this.all("SELECT key, data FROM team WHERE kind = 'people' AND at >= ? ORDER BY at DESC", from).map(r => ({...JSON.parse(r.data), key: r.key})).filter(p => !p.gone).map(p => this.person(p)).filter(p => find(p.name, p.company, p.event));
+    } else throw new Refused(404, "Not found. See /api/v1/openapi.json.");
+    const whole = (k, other, most) => { const n = q.get(k) === null ? other : Number(q.get(k)); if (!Number.isInteger(n) || n < 1 || n > most) throw new Refused(400, `${k} must be a whole number from 1 to ${most}.`); return n };
+    const csv = q.get("format") === "csv", size = whole("per_page", csv ? 1000 : 100, 1000), page = whole("page", 1, 1e6), total = list.length, part = list.slice((page - 1) * size, page * size);
+    if (!csv) return json({data: part, page, per_page: size, total, next_page: page * size < total ? page + 1 : null, data_updated: this.get("updated")});
+    const cols = Object.keys(part[0] || {id: 1}), cell = v => '"' + (Array.isArray(v) ? v.join(", ") : String(v ?? "")).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""') + '"';
+    return new Response("\ufeff" + [cols.join(","), ...part.map(r => cols.map(c => cell(r[c])).join(","))].join("\r\n"), {headers: {"Content-Type": "text/csv; charset=utf-8", "Cache-Control": "no-store", "X-Total-Count": String(total)}});
+  }
+
+  // ---- Pushing to a CRM (webhooks)
+  queue(hook, event, record) {
+    this.sql.exec("INSERT INTO outbox(hook, body, tries, due) VALUES(?, ?, 0, ?)", hook.id, JSON.stringify({event, event_id: random(8), event_at: new Date().toISOString(), ...record}), Date.now());
+  }
+  emit(event, item, extra = {}) {
+    let any = false;
+    for (const h of this.all("SELECT * FROM hooks WHERE paused = 0")) {
+      if (!JSON.parse(h.events).includes(event) || (event === "person.saved" && !h.private)) continue;
+      this.queue(h, event, {...(event === "person.saved" ? this.person(item) : this.lead(item, h.private)), ...extra}); any = true;
+    }
+    if (any) this.ctx.waitUntil(this.wake());
+  }
+  async wake() {
+    const [{due}] = this.all("SELECT min(o.due) due FROM outbox o JOIN hooks h ON h.id = o.hook WHERE h.paused = 0 AND o.due IS NOT NULL");
+    if (due !== null) await this.ctx.storage.setAlarm(Math.max(due, Date.now() + 500));
+  }
+  async deliver(hook, body) {
+    let result, ok = false;
+    try {
+      const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(hook.secret), {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+      const sign = hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
+      const r = await fetch(hook.url, {method: "POST", body, signal: AbortSignal.timeout(15e3),
+        headers: {"Content-Type": "application/json", "User-Agent": "buying-signals-webhook/1", "X-Signature": "sha256=" + sign, ...(hook.auth ? {Authorization: hook.auth} : {})}});
+      await r.body?.cancel(); ok = r.ok; result = ok ? "Delivered" : `The other side answered with error ${r.status}`;
+    } catch (e) { result = e.name === "TimeoutError" ? "The other side did not answer in time" : "The address could not be reached" }
+    this.sql.exec("UPDATE hooks SET last = ?, result = ? WHERE id = ?", Date.now(), result, hook.id);
+    return {ok, result};
+  }
+  async alarm() {
+    const hooks = new Map(this.all("SELECT * FROM hooks WHERE paused = 0").map(h => [h.id, h]));
+    // At most 40 a round, because Cloudflare's free plan allows 50 outgoing calls each time.
+    const due = this.all("SELECT o.* FROM outbox o JOIN hooks h ON h.id = o.hook WHERE h.paused = 0 AND o.due <= ? ORDER BY o.id LIMIT 40", Date.now());
+    for (let i = 0; i < due.length; i += 5) await Promise.all(due.slice(i, i + 5).map(async o => {
+      const {ok} = await this.deliver(hooks.get(o.hook), o.body);
+      if (ok) this.sql.exec("DELETE FROM outbox WHERE id = ?", o.id);
+      else this.sql.exec("UPDATE outbox SET tries = tries + 1, due = ? WHERE id = ?", o.tries < RETRY.length ? Date.now() + RETRY[o.tries] * MIN : null, o.id);
+    }));
+    await this.wake();
+  }
+}

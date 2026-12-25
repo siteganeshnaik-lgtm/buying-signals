@@ -2,6 +2,8 @@ name: Update signals
 on:
   schedule: [{ cron: "11 * * * *" }]   # once an hour, to stay inside the free minutes of a private repository
   workflow_dispatch:
+    inputs:
+      reset_admin: { type: boolean, default: false, description: "Forgot the admin password? Tick this to choose a new one in the app" }
   push: { branches: [main] }
 permissions: { contents: read, pages: write, id-token: write }
 concurrency: { group: pages }
@@ -15,23 +17,28 @@ jobs:
         with: { fetch-depth: 0 }   # event_history.py reads earlier versions of events.json
       - uses: actions/setup-python@v5
         with: { python-version: "3.13" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "24" }
       - run: pip install "cryptography>=44"
       - run: python tests/test_signals.py
       - run: python tests/test_jobsites.py
       - run: python tests/test_event_news.py
       - run: python tests/test_event_history.py
+      - run: python tests/test_publish.py
+      - run: node --test tests/test_worker.mjs
       - run: python tests/test_events.py
         continue-on-error: true   # a bad events edit must not stop the signals
       - run: python signals.py
         env: { SITE_PASSWORD: "${{ secrets.SITE_PASSWORD }}", SHEET_WEBHOOK: "${{ secrets.SHEET_WEBHOOK }}" }
-      - run: cp web/events.html web/move.js site/
-      - uses: actions/setup-node@v4
-        with: { node-version: "22" }
       - name: Publish to Cloudflare
-        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: 7256b18c2a9c2a6de6a732affafb71df }
+        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: 7256b18c2a9c2a6de6a732affafb71df, SITE_PASSWORD: "${{ secrets.SITE_PASSWORD }}", RESET_ADMIN: "${{ inputs.reset_admin }}" }
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::CLOUDFLARE_API_TOKEN is not set, so Cloudflare was skipped"; exit 0; fi
-          WRANGLER_SEND_METRICS=false npx --yes wrangler@4.177.0 deploy
+          python publish.py secrets
+          WRANGLER_SEND_METRICS=false npx --yes wrangler@4.177.0 deploy --secrets-file build/secrets.json
+          python publish.py send
+      # The old address keeps the last version that worked there, until everyone has moved.
+      - run: for f in index.html team.js move.js events.html; do git show 1ddbc6ce67d2:web/$f > site/$f; done
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
       - id: deploy

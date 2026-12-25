@@ -1,0 +1,122 @@
+// Runs the app's server (worker/index.js) in Node with a stand-in for Cloudflare, so that time and other sites can be faked.
+import { registerHooks } from "node:module";
+import { DatabaseSync } from "node:sqlite";
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+registerHooks({resolve: (s, c, next) => s === "cloudflare:workers" ? {url: "data:text/javascript,export class DurableObject{constructor(ctx,env){this.ctx=ctx;this.env=env}}", shortCircuit: true} : next(s, c)});
+const { Store } = await import("../worker/index.js");
+const { createHash, createHmac } = await import("node:crypto");
+const sha = s => createHash("sha256").update(s).digest("hex"), TEAM = "a".repeat(64), ADMIN = "b".repeat(64), O = "https://app.example";
+
+let store, clock, calls, answer, alarm, jobs;
+Date.now = () => clock;
+beforeEach(() => {
+  const db = new DatabaseSync(":memory:"); clock = Date.parse("2026-12-25T06:00:00Z"); calls = []; alarm = null; jobs = [];
+  answer = () => Response.json({ok: true});
+  globalThis.fetch = async (url, o) => { calls.push({url: String(url), body: JSON.parse(o.body), headers: o.headers}); return answer(String(url)) };
+  const sql = {exec(q, ...a) { if (!a.length && q.includes("CREATE")) { db.exec(q); return {toArray: () => []} } const rows = db.prepare(q).all(...a); return {toArray: () => rows} }};
+  store = new Store({storage: {sql, transactionSync: f => f(), setAlarm: async t => { alarm = t }}, waitUntil: p => jobs.push(p)}, {TEAM_HASH: sha(TEAM), INGEST_KEY: "ingest"});
+});
+const call = async (path, body, o = {}) => {
+  const r = await store.fetch(new Request(O + "/api" + path, {method: o.method || (body ? "POST" : "GET"), body: body && JSON.stringify(body), headers: {Origin: O, ...(o.cookie && {Cookie: o.cookie}), ...o.headers}}));
+  await Promise.all(jobs.splice(0)); const text = await r.text(); let j; try { j = JSON.parse(text) } catch { j = text }
+  return {status: r.status, body: j, cookie: r.headers.get("Set-Cookie")?.split(";")[0]};
+};
+const lead = (company, more = {}) => ({company, title: company + " opens an office in Chennai", signals: ["New office"], priority: "A", score: 90, date: "2026-12-24T00:00:00Z", places: ["Chennai"], why: "New office", url: "https://news.example/1", ...more});
+const SHEET = {open: "https://docs.google.com/x", post: "https://script.google.com/macros/s/x/exec"};
+const ingest = (rows, more = {}) => call("/ingest", {updated: new Date(clock).toISOString(), rows, sheet: SHEET, ...more}, {headers: {Authorization: "Bearer ingest"}});
+const signIn = async (proof = TEAM) => (await call("/login", {proof})).cookie;
+const admin = async cookie => { await call("/admin/setup", {proof: ADMIN}, {cookie}); return (p, b) => call("/admin" + p, b, {cookie}) };
+
+test("only the right password signs in, and guessing is stopped", async () => {
+  assert.equal((await call("/data")).status, 401);
+  for (let i = 0; i < 10; i++) assert.equal((await call("/login", {proof: "x"})).status, 401);
+  assert.equal((await call("/login", {proof: TEAM})).status, 429);
+  clock += 16 * 60e3; assert.equal((await call("/login", {proof: TEAM})).status, 200);
+  assert.equal((await call("/login", {proof: TEAM}, {headers: {Origin: "https://evil.example"}})).status, 403);
+});
+
+test("auto logout counts real use only, and follows the admin's setting", async () => {
+  const cookie = await signIn(), a = await admin(cookie);
+  assert.equal((await a("/settings", {logout: 15})).status, 200); assert.equal((await a("/settings", {logout: 7})).status, 400);
+  await call("/touch", {}, {cookie, headers: {"X-Active": "1"}});
+  clock += 10 * 60e3; assert.equal((await call("/me", null, {cookie})).body.idle, 10 * 60e3);   // a background call
+  clock += 6 * 60e3; assert.equal((await call("/me", null, {cookie})).status, 401);
+  const c2 = await signIn(ADMIN); for (let i = 0; i < 5; i++) { clock += 14 * 60e3; assert.equal((await call("/touch", {}, {cookie: c2, headers: {"X-Active": "1"}})).status, 200) }
+  assert.equal((await call("/admin/settings", {logout: 0}, {cookie: c2})).status, 200);
+  clock += 100 * 864e5; assert.equal((await call("/me", null, {cookie: c2})).status, 200);
+});
+
+test("changing the app password signs everyone out", async () => {
+  const cookie = await signIn(); store.env.TEAM_HASH = sha("c".repeat(64)); assert.equal((await call("/me", null, {cookie})).status, 401);
+});
+
+test("settings need the admin password, which can be set only once and reset from GitHub", async () => {
+  const cookie = await signIn(), staff = await signIn(); await admin(cookie);
+  assert.equal((await call("/admin", null, {cookie: staff})).status, 403);
+  assert.equal((await call("/admin/setup", {proof: "d".repeat(64)}, {cookie: staff})).status, 409);
+  assert.equal((await call("/admin/unlock", {proof: TEAM}, {cookie: staff})).status, 401);
+  assert.equal((await call("/admin/unlock", {proof: ADMIN}, {cookie: staff})).status, 200);
+  assert.equal((await call("/ingest", {reset_admin: true}, {headers: {Authorization: "Bearer wrong"}})).status, 401);
+  await call("/ingest", {reset_admin: true}, {headers: {Authorization: "Bearer ingest"}});
+  assert.equal((await call("/admin", null, {cookie})).status, 403); assert.equal((await call("/me", null, {cookie})).body.adminSet, false);
+});
+
+test("statuses from the app and the sheet: the newer one wins, and nothing is lost while the sheet is away", async () => {
+  await ingest([lead("Acme", {sheet: {status: "New", phone: "1"}}), lead("Beta", {sheet: {status: "Skip"}})]);
+  const cookie = await signIn(), rows = async () => Object.fromEntries((await call("/data", null, {cookie})).body.rows.map(r => [r.company, r]));
+  let r = await rows(); assert.equal(r.Acme.status, ""); assert.equal(r.Beta.status, "Skipped"); assert.equal(JSON.stringify(r).includes("macros"), false);
+  answer = () => Response.json({ok: true, follow: "2026-12-30"}); clock += 60e3;
+  const m = await call("/status", {id: r.Acme.id, status: "Contacted"}, {cookie}); assert.deepEqual([m.body.sheet, m.body.follow], [true, "2026-12-30"]);
+  assert.deepEqual(calls.at(-1).body, {status: {company: "Acme", status: "Contacted"}});
+  clock += HOUR; await ingest([lead("Acme", {sheet: {status: "Quoted"}}), lead("Beta", {sheet: {status: "New"}})]);
+  r = await rows(); assert.equal(r.Acme.status, "Quoted"); assert.equal(r.Beta.status, "");
+  answer = () => { throw Error("down") }; assert.equal((await call("/status", {id: r.Acme.id, status: "Won"}, {cookie})).body.sheet, false);
+  clock += HOUR; await ingest([lead("Acme", {sheet: {status: "Quoted"}})]); assert.equal((await rows()).Acme.status, "Won");
+  answer = () => Response.json({ok: true}); clock += HOUR; await ingest([lead("Acme", {sheet: {status: "Quoted"}})]);   // sent again now
+  clock += HOUR; await ingest([lead("Acme")], {sheet: undefined}); r = await rows(); assert.equal(r.Acme.status, "Won"); assert.equal(r.Beta, undefined);
+  assert.equal((await call("/data", null, {cookie})).body.sheetMissed, true);
+});
+const HOUR = 3600e3;
+
+test("the API needs a key, hides contact details unless allowed, and changes a status only with permission", async () => {
+  await ingest([lead("Acme", {sheet: {status: "New", phone: "98", line: "Hi"}}), lead("=Beta", {priority: "B"})]);
+  const a = await admin(await signIn()), k1 = (await a("/keys/add", {name: "Read"})).body.key, k2 = (await a("/keys/add", {name: "All", private: true, write: true})).body.key;
+  const v1 = (p, key, o) => call("/v1" + p, o?.body, {...o, headers: {"X-API-Key": key}});
+  assert.equal((await v1("/leads", "bsk_no")).status, 401); assert.equal((await call("/v1/leads", null, {cookie: await signIn()})).status, 401);
+  let r = (await v1("/leads?priority=a", k1)).body; assert.equal(r.total, 1); assert.equal("phone" in r.data[0], false); const id = r.data[0].id;
+  assert.equal((await v1("/leads?priority=a", k2)).body.data[0].phone, "98");
+  assert.equal((await v1("/people", k1)).status, 403); assert.equal((await v1("/leads/" + id, k1, {method: "PATCH", body: {status: "Won"}})).status, 403);
+  assert.equal((await v1("/leads/" + id, k2, {method: "PATCH", body: {status: "Won"}})).body.status, "Won");
+  assert.match((await v1("/leads?format=csv", k1)).body, /"'=Beta"/);
+  const t = new Date(clock + 1).toISOString(); clock += 5000; await v1("/leads/" + id, k2, {method: "PATCH", body: {status: "Lost"}});
+  assert.equal((await v1("/leads?updated_since=" + t, k1)).body.total, 1);
+  assert.equal(JSON.stringify((await a("")).body).includes(k1), false);
+  const keyId = (await a("")).body.keys[0].id; await a("/keys/remove", {id: keyId}); assert.equal((await v1("/leads", k1)).status, 401);
+  let last; for (let i = 0; i < 125; i++) last = await v1("/me", k2); assert.equal(last.status, 429);
+});
+
+test("webhooks: new companies and changes are sent, signed and retried", async () => {
+  await ingest([lead("Acme")]);
+  const cookie = await signIn(), a = await admin(cookie);
+  for (const url of ["http://x.example/", "https://127.0.0.1/", "https://localhost/", O + "/api/x", "nonsense"]) assert.equal((await a("/hooks/add", {name: "x", url, events: ["lead.created"]})).status, 400, url);
+  const {body: h} = await a("/hooks/add", {name: "CRM", url: "https://crm.example/in", auth: "Token 1", events: ["lead.created", "lead.status_changed", "person.saved"]});
+  assert.equal(JSON.stringify((await a("")).body).includes(h.secret), false);
+  await call("/team", {people: [{key: "p", name: "Ravi", at: 1}]}, {cookie}); assert.equal(alarm, null);   // no contact details allowed
+  calls = []; await ingest([lead("Acme"), lead("New Co", {sheet: {status: "New", phone: "98"}})]); assert.ok(alarm);
+  clock += 1000; answer = () => new Response("", {status: 500}); await store.alarm();
+  assert.equal(calls.length, 1); assert.equal(calls[0].body.event, "lead.created"); assert.equal(calls[0].body.company, "New Co"); assert.equal("phone" in calls[0].body, false);
+  assert.equal(calls[0].headers.Authorization, "Token 1"); assert.equal(calls[0].headers["X-Signature"], "sha256=" + createHmac("sha256", h.secret).update(JSON.stringify(calls[0].body)).digest("hex"));
+  assert.equal(alarm, clock + 60e3); await store.alarm(); assert.equal(calls.length, 1);
+  clock += 61e3; answer = () => Response.json({ok: true}); await store.alarm(); assert.equal(calls.length, 2);
+  assert.equal((await a("")).body.hooks[0].waiting, 0);
+  answer = () => new Response("", {status: 500}); await a("/hooks/sendall", {id: h.hooks[0].id});
+  for (let i = 0; i < 8; i++) { clock += 13 * HOUR; await store.alarm() }
+  const {body: later} = await call("/admin", null, {cookie: await signIn(ADMIN)}); assert.deepEqual([later.hooks[0].failed, later.hooks[0].waiting], [2, 0]);
+});
+
+test("team notes: the newer copy wins and everyone gets it", async () => {
+  const cookie = await signIn(); await call("/team", {members: [{key: "a", name: "A", role: "Staff", at: 10}]}, {cookie});
+  const r = await call("/team", {members: [{key: "a", name: "A", role: "Old", at: 5}, {key: 5, at: 1}, null]}, {cookie: await signIn()});
+  assert.deepEqual(r.body.team.members, [{name: "A", role: "Staff", at: 10, key: "a"}]);
+});
