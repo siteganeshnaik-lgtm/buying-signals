@@ -24,10 +24,11 @@ fit_words = ["employees", "engineers", "freshers", "campus", "headcount", "workf
 fit_points = 5          # for each word, up to three
 hot = 87                # at or above this is priority A
 warm = 74               # at or above this is priority B; the rest are C
-skip = ["Australia", "Liverpool", "UWA"]  # names to leave out: places and others that are not possible customers
+skip = ["Australia", "Liverpool", "UWA", "Kumaraswamy", "Ashwini Vaishnaw", "GCC", "DGCA", "Great Place To Work®"]  # names to leave out: places and others that are not possible customers
+many = 100              # hiring this many people or more is shown as "Hiring 100+"
 contact_role = "HR head"  # used for the LinkedIn people-search link
 # Results containing these are dropped.
-ignore_words = ["stock price", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder", "assembly", "coach",
+ignore_words = ["stock price", "shares", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder", "assembly", "coach",
                 "airport", "fund at", "second fund", "funding wrap", "funding roundup", "varsities", "high court",
                 "constable", "teachers", "sarkari", "vacancies", "recruitment 2026", "recruitment 2027", "railway", "minister",
                 "MLA", "RTC", "government to hire", "govt to hire", "arrested", "layoffs", "lays off", "temple",
@@ -41,9 +42,14 @@ news = ['("to hire" OR "plans to hire" OR "hiring spree" OR "to add" OR "campus 
 must = ["to hire", "to recruit", "to add", "hiring spree", "campus hiring", "hires", "will hire", "plans to hire", "double headcount", "double workforce", "expand workforce", "ramps up"]
 need_company = true     # drop headlines where no company name can be read
 
+# Optional settings for a signal: "days" replaces max_age_days, "also" is a second list of which one word must appear,
+# "drop" lists words that rule a headline out, and "early" words mean the place is not open yet, which adds 10 points.
 [[signal]]
 name = "New office"
 weight = 60
+days = 30
+early = ["to open", "to set up", "leases", "takes up", "picks up"]
+drop = ["factory", "plant", "manufacturing facility", "manufacturing unit", "retail space", "hackathon"]   # these are "New factory"
 news = ['("opens new office" OR "new campus" OR "opens office" OR "innovation centre" OR "development centre" OR "expands operations")',
         '("global capability centre" OR "global capability center" OR GCC) (opens OR launches OR inaugurates OR "sets up")',
         '(leases OR "takes up" OR "picks up") "office space" ("sq ft" OR "square feet")',
@@ -61,6 +67,7 @@ need_company = true
 [[signal]]
 name = "New HR leader"
 weight = 60
+days = 60               # still new in the job
 news = ['(appoints OR names) (CHRO OR "chief human resources officer" OR "chief people officer" OR "HR head" OR "head of HR")',
         '(joins OR elevates OR "ropes in") (CHRO OR "chief people officer" OR "HR head" OR "talent head")']
 must = ["CHRO", "chief human resources officer", "chief human resource officer", "chief people officer", "HR head", "head of HR", "head HR", "people officer"]
@@ -71,6 +78,39 @@ name = "Milestone"
 weight = 45
 news = ['company (celebrates OR completes OR marks) (anniversary OR "years of" OR "great place to work")']
 must = ["celebrates", "completes", "marks"]
+need_company = true
+
+[[signal]]
+name = "New factory"
+weight = 60
+days = 45
+news = ['(inaugurates OR opens OR commissions OR "sets up" OR "to set up") (factory OR "manufacturing unit" OR "manufacturing facility")',
+        '("new plant" OR "new factory" OR "manufacturing facility") (jobs OR crore) (plans OR invest OR "begins work")']
+must = ["opens", "to open", "inaugurates", "commissions", "sets up", "to set up", "plans", "to invest", "begins work", "picks"]
+also = ["factory", "plant", "manufacturing facility", "manufacturing unit"]
+early = ["to open", "to set up", "to invest", "begins work", "picks"]
+drop = ["AI factory", "power plant", "solar plant", "hydrogen plant", "treatment plant"]
+need_company = true
+
+[[signal]]
+name = "Merger"
+weight = 55
+days = 45
+news = ['("merges with" OR "to merge" OR merger) (company OR firm OR startup)',
+        '(acquires OR "to acquire" OR "completes acquisition") (startup OR company OR firm OR "majority stake")']
+must = ["merges", "to merge", "merger", "acquires", "to acquire", "completes acquisition"]
+drop = ["NCLT", "demerger", "in talks", "wholly owned", "minority stake", "land", "acre", "acres", "plot", "theatre", "cricket",
+        "Royal Challengers"]
+need_company = true
+
+[[signal]]
+name = "Award win"
+weight = 50
+days = 45
+news = ['("great place to work" OR "best workplaces" OR "best places to work") (certified OR certification OR wins OR recognised OR named)',
+        '(wins OR bags OR receives) ("employer of the year" OR "best employer" OR "HR excellence" OR "workplace award")']
+must = ["great place to work", "best workplaces", "best places to work", "best companies to work for", "employer of the year",
+        "best employer", "HR excellence", "HR excellence awards", "workplace award"]
 need_company = true
 
 # Openings on companies' own public job boards.

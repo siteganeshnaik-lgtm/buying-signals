@@ -1,6 +1,6 @@
 # Buying signals
 
-Finds companies in South India that are hiring, opening offices, raising money, appointing HR leaders or marking milestones. It scores them and shows them in a password-protected web app. GitHub runs it every 30 minutes and hosts it, at no cost.
+Finds companies in South India that are hiring, opening offices or factories, merging, raising money, appointing HR leaders, winning workplace awards or marking milestones. It scores them and shows them in a password-protected web app. GitHub runs it every 30 minutes and hosts it, at no cost.
 
 ## Put it online
 1. In **Settings > Secrets and variables > Actions**, add a secret named `SITE_PASSWORD`. Use a long random password of at least 14 characters.
@@ -12,6 +12,8 @@ In a public repository, anyone can read the code and `config.toml`, so keep priv
 
 ## Change what it tracks
 Edit `config.toml`: the searches, the places, the words that describe a good match, and the company job boards.
+
+Each signal can look back a different number of days, because a new HR leader stays relevant longer than a funding round. "Not open yet" means the headline says a place is planned or leased, so there may still be time before it opens.
 
 ## Send it to a Google Sheet
 Add a secret named `SHEET_WEBHOOK` holding the web app address of the sheet's own Apps Script. Each update then adds new companies and refreshes the ones already there. Treat that address like a password.

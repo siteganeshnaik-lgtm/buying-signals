@@ -29,6 +29,11 @@ class T(unittest.TestCase):
             "TVS Motor backed Norton Motorcycles appoints X as CEO": "Norton Motorcycles",
             "After 1 lakh chargers in 18 months, Dynolt raises $5M": "Dynolt",
             "Arthro Biotech, a UoH Alumni Start-up, Secures ₹24 Crore": "Arthro Biotech",
+            "Table Space has been Certified as a Great Place To Work": "Table Space",
+            "Ultraviolette picks Hosur for new factory, plans 5 lakh capacity": "Ultraviolette",
+            "Ethika Insurance Broking is Great Place To Work® Certified™": "Ethika Insurance Broking",
+            "AdOnMo to merge into Tiger Global-backed Mygate": "AdOnMo",
+            "Hyderabad-based company gets grant": "", "India’s magnet plant opens in Hyderabad": "",
             "This Farm Startup Raises $4M": "", "Why the market is falling": "", "India to hire 1,000 staff": "",
         }.items():
             self.assertEqual(s.company(title), name, title)
@@ -54,6 +59,26 @@ class T(unittest.TestCase):
                                       "why": signal, "date": NOW.isoformat()}
         one, = s.by_company([row("Hiring", 75), row("Funding", 60), row("Funding", 60) | {"company": CFG["score"]["skip"][0]}], CFG)
         self.assertEqual((one["score"], one["signals"], one["priority"]), (85, ["Hiring", "Funding"], "B"))
+
+    def test_new_signals(self):
+        signal = {x["name"]: x for x in CFG["signal"]}
+        def points(title, name, days=1):
+            return s.score({"title": title, "text": "", "date": NOW - timedelta(days=days)}, signal[name], CFG, NOW)
+        opened, planned = points("Acme opens factory in Chennai", "New factory"), points("Acme to set up factory in Chennai", "New factory")
+        self.assertEqual(planned[0] - opened[0], 5)  # 95 to the limit of 100
+        self.assertIn("not open yet", planned[1])
+        self.assertIsNone(points("Acme opens AI factory hub in Chennai", "New factory"))
+        self.assertIsNone(points("Acme opens office in Chennai", "New factory"))
+        self.assertIsNone(points("Acme opens factory in Chennai", "New office"))
+        self.assertTrue(points("Acme merges with Bolt in Kochi", "Merger", 30))
+        self.assertIsNone(points("Acme gets NCLT nod for merger in Kochi", "Merger"))
+        self.assertTrue(points("Acme earns Great Place To Work® Certification in Chennai", "Award win"))
+        self.assertIsNone(points("Acme raises $1M in Chennai", "Funding", 30))
+
+    def test_many(self):
+        row = {"company": "Acme", "signal": "Hiring", "score": 80, "title": "", "why": "", "date": NOW.isoformat()}
+        out = s.by_company([row | {"people": 300}, row | {"company": "Bolt", "people": 40}], CFG)
+        self.assertEqual([r["signals"] for r in out], [["Hiring 100+"], ["Hiring"]])
 
     def test_sheet_address(self):
         self.assertIn("not a Google", s.send_to_sheet([], "https://example.com/"))

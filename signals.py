@@ -17,7 +17,8 @@ from pathlib import Path
 ATOM = "{http://www.w3.org/2005/Atom}"
 VERBS = (r"raises?|raised|secures?|secured|bags|closes|opens|expands|enters|launches|"
          r"appoints|names|plans|to hire|to open|to expand|hires|gets|receives|announces|sets up|to set up|acquires|inaugurates|"
-         r"to add|to recruit|will hire|celebrates|completes|marks|ramps up|doubles|leases|takes up|picks up|elevates|ropes in")
+         r"to add|to recruit|will hire|celebrates|completes|marks|ramps up|doubles|leases|takes up|picks up|elevates|ropes in|"
+         r"merges|to merge|to acquire|wins|earns|recogni[sz]ed|certified|is now|is (?:a )?great place|named|commissions|begins work|to invest|picks")
 
 
 def get(url):
@@ -65,7 +66,7 @@ def parse_hn(data):
 
 
 def requests_for(signal, market):
-    days, q = market["max_age_days"], urllib.parse.urlencode
+    days, q = signal.get("days", market["max_age_days"]), urllib.parse.urlencode
     lang, country = market["language"], market["country"]
     for s in signal.get("news", []):
         yield "Google News", parse_news, "https://news.google.com/rss/search?" + q({
@@ -97,7 +98,7 @@ def company(title):
     # In 'Jaipur healthtech Zoomedo' the name follows the lowercase word; in 'MCIA looking' it comes before.
     runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
     name = runs[-1].strip(" ,:'\"") if runs else ""
-    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|indian|govt|guv)$|this\s", name):
+    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|india[’']s|indian|govt|guv)$|this\s|.*-based$", name):
         return ""
     return name
 
@@ -120,9 +121,12 @@ def score(item, signal, cfg, now):
     """Return (points, reasons), or None if the item is not a real match."""
     s, body = cfg["score"], f"{item['title']} {item['text']}"
     age = max(0.0, (now - item["date"]).total_seconds() / 86400)
-    if age > cfg["market"]["max_age_days"] or any(has(w, body) for w in s["ignore_words"]):
+    window = signal.get("days", cfg["market"]["max_age_days"])
+    if age > window or any(has(w, body) for w in s["ignore_words"] + signal.get("drop", [])):
         return None
     if signal.get("must") and not any(has(w, body) for w in signal["must"]):
+        return None
+    if signal.get("also") and not any(has(w, body) for w in signal["also"]):
         return None
     if signal.get("need_company") and not company(item["title"]):
         return None
@@ -131,12 +135,13 @@ def score(item, signal, cfg, now):
     if not near and any(has(w, body) for w in m["outside"]):
         return None
     fit = [w for w in s["fit_words"] if has(w, body)]
-    fresh = round(20 * (1 - age / cfg["market"]["max_age_days"]))
+    fresh = round(20 * (1 - age / window))
     count = people(item["title"])
+    early = any(has(w, item["title"]) for w in signal.get("early", []))
     size = 20 if count >= 500 else 15 if count >= 100 else 0
     why = [signal["name"] + (f" of about {count:,} people" if size and signal["name"] == "Hiring" else "")
-           + (f" in {near[0]}" if near else "") + (f", {age:.0f} days ago" if age >= 2 else ", in the last 2 days")]
-    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"] + size), why[0]
+           + (f" in {near[0]}" if near else "") + (f", {age:.0f} days ago" if age >= 2 else ", in the last 2 days") + (", not open yet" if early else "")]
+    return min(100, signal["weight"] + fresh + bool(near) * s["region_points"] + min(3, len(fit)) * s["fit_points"] + size + 10 * early), why[0]
 
 
 def lever_jobs(board):
@@ -194,7 +199,7 @@ def hiring(b, cfg, now):
         why += f"; also hiring for {key[0]}"
     fresh = round(10 * (1 - (now - roles[0][0]).total_seconds() / 86400 / h["days"]))
     return {"score": min(100, h["weight"] + fresh + size + 10 * rising + 10 * bool(key)), "signal": "Hiring",
-            "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),
+            "people": len(roles), "company": b["company"], "title": title + (" and more" if len(names) > 4 else ""),
             "why": why,
             "source": "Company job board", "date": roles[0][0].isoformat(), "url": base + b["board"]}
 
@@ -235,6 +240,7 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
                 result = score(i, signal, cfg, now)
                 if result and i["url"].startswith("https://"):
                     rows.append({"score": result[0], "signal": signal["name"], "company": company(i["title"]),
+                                 "people": people(i["title"]) if signal["name"] == "Hiring" else 0,
                                  "title": i["title"], "why": result[1], "source": i["source"],
                                  "date": i["date"].isoformat(), "url": i["url"]})
     if boards:
@@ -259,7 +265,7 @@ def merge(rows):
 def by_company(rows, cfg):
     """One row per company. Several different signals at once make a stronger lead."""
     out = []
-    skip = {n.lower() for n in cfg["score"]["skip"]}
+    skip = {n.lower() for n in cfg["score"]["skip"] + cfg["market"]["inside"]}
     for r in rows:  # best first
         if r["company"].lower() in skip:
             continue
@@ -267,22 +273,29 @@ def by_company(rows, cfg):
         if first:
             first["score"] = min(100, first["score"] + 10)
             first["signals"].append(r["signal"])
+            first["people"] = max(first.get("people", 0), r.get("people", 0))
             first["why"] += ". Also: " + r["why"]
         else:
             out.append(r | {"signals": [r["signal"]]})
     s = cfg["score"]
     for r in out:
+        if r.pop("people", 0) >= s["many"]:
+            r["signals"] = [f"Hiring {s['many']}+" if x == "Hiring" else x for x in r["signals"]]
         r["priority"] = "A" if r["score"] >= s["hot"] else "B" if r["score"] >= s["warm"] else "C"
         r["find_contact"] = r["company"] and "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
             {"keywords": f"{r['company']} {s['contact_role']}"})
     return sorted(out, key=lambda r: (r["score"], r["date"]), reverse=True)
 
 
+SHEET_NAMES = {"New factory": "New office"}
+
+
 def send_to_sheet(rows, url):
     """Post the rows to the Google Sheet's own script. The address is a secret, so never print it."""
     if not url.startswith("https://script.google.com/macros/s/"):
         return "the SHEET_WEBHOOK secret is not a Google Apps Script web app address"
-    body = json.dumps({"rows": [r for r in rows if r["company"]]}).encode()
+    # The sheet's script picks an opening line by "signal"; it knows a new factory as a new office.
+    body = json.dumps({"rows": [r | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in rows if r["company"]]}).encode()
     try:
         req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=90) as r:
