@@ -82,7 +82,7 @@ function draw() {
   for (const e of rows) { const m = month(e); if (!groups.has(m)) groups.set(m, []); groups.get(m).push(e) }
   $("out").replaceChildren(...[...groups].flatMap(([m, list]) => { const ul = el("ul", "", ""); ul.append(...list.map(row)); return [el("h2", "", m), ul] }));
   $("none").hidden = !!rows.length;
-  $("meta").textContent = `${rows.length} upcoming events. Dates last checked ${day(data.checked).toLocaleDateString("en-IN", {day: "numeric", month: "long", year: "numeric"})}. Your status marks stay in this browser.`;
+  $("meta").textContent = `${rows.length} upcoming events. Dates last checked ${day(data.checked).toLocaleDateString("en-IN", {day: "numeric", month: "long", year: "numeric"})}. New events are added every 3 days. Your status marks stay in this browser.`;
 }
 $("csv").onclick = () => {
   const cols = ["name", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url"];
