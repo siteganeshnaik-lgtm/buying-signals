@@ -2,7 +2,7 @@
 // They are kept on the app's server, so everyone who signs in sees them. A copy here covers times without a connection.
 let team = {plans: {}, people: {}, members: {}, ...kept.get("team", {})}, me = "", lessons = null, syncState = "", pipeline = null, syncing = false;
 try { me = localStorage.me || "" } catch {}
-let unsent = new Set(kept.get("unsent", []));
+let unsent = new Set(kept.get("unsent", [])), edits = kept.get("edits", {});   // "edits": which boxes were changed in each entry not sent yet
 // Marks made before team notes existed.
 for (const [name, status] of Object.entries(evMarks)) if (status && !team.plans[name]) { team.plans[name] = {status, at: 1}; unsent.add("plans|" + name) }
 const RESULTS = ["Order or enquiry", "Good contacts", "Not useful"];
@@ -10,11 +10,11 @@ const openPlans = new Set(), drafts = {};
 
 function keep() {
   for (const [name, p] of Object.entries(team.plans)) evMarks[name] = p.status || "";
-  kept.set("team", team); kept.set("eventMarks", evMarks); kept.set("unsent", [...unsent]); lessons = null;
+  kept.set("team", team); kept.set("eventMarks", evMarks); kept.set("unsent", [...unsent]); kept.set("edits", edits); lessons = null;
 }
 let timer;
 function change(kind, key, values) {
-  const old = team[kind][key] || {};
+  const old = team[kind][key] || {}, k = kind + "|" + key; if (team[kind][key] && (!unsent.has(k) || edits[k])) edits[k] = [...new Set([...(edits[k] || []), ...Object.keys(values)])];
   // Always newer than the copy it replaces, even if another computer's clock runs ahead.
   team[kind][key] = {...old, ...values, by: me, at: Math.max(Date.now(), (old.at || 0) + 1)};
   unsent.add(kind + "|" + key); keep();
@@ -31,9 +31,9 @@ async function sync() {
   syncing = true;
   const sent = [...unsent].map(k => { const [kind, ...rest] = k.split("|"), key = rest.join("|"); return {k, kind, key, value: team[kind][key]} }).filter(x => x.value).slice(0, 200);
   try {
-    const pack = kind => sent.filter(x => x.kind === kind).map(x => ({...x.value, key: x.key}));
+    const pack = kind => sent.filter(x => x.kind === kind).map(x => ({...x.value, key: x.key, ...(edits[x.k] && {only: edits[x.k]})}));
     const answer = await api("/team", {plans: pack("plans"), people: pack("people"), members: pack("members")});
-    for (const x of sent) if (team[x.kind][x.key].at === x.value.at) unsent.delete(x.k);
+    for (const x of sent) if (team[x.kind][x.key].at === x.value.at) { unsent.delete(x.k); delete edits[x.k] }
     let fresh = false;
     for (const kind of Object.keys(team)) for (const {key, ...value} of answer.team[kind] || []) {
       const mine = team[kind][key];
@@ -45,7 +45,7 @@ async function sync() {
     if (!pipeline) fresh = true;
     pipeline = answer.team.pipeline || null;
     keep(); syncState = "Shared with everyone who signs in to this app.";
-    if (fresh && !typing()) { if (!document.querySelector("#list form, #tdList form, #tdFollow form")) draw(); drawEvents(); drawReport() }
+    if (fresh && !typing()) { draw(); drawEvents(); drawReport() }
   } catch { syncState = "Not shared yet. The app will try again by itself." }
   syncing = false; showSync();
   if (unsent.size && syncState.startsWith("Shared")) { clearTimeout(timer); timer = setTimeout(sync, 1500) }
@@ -88,7 +88,7 @@ function drawTeam() {
   $("teamList").replaceChildren(...list.map(m => { const box = el("div", "person", ""), act = el("div", "acts", "");
     act.append(button("Remove " + m.name, () => { change("members", m.key, {gone: true}); redraw() }));
     box.append(el("div", "", m.name + ", " + m.role.toLowerCase()), act); return box }));
-  $("meBox").hidden = !list.length; choose($("me"), "Choose your name", list.map(m => m.name)); $("me").value = list.some(m => m.name === me) ? me : "";
+  $("meBox").hidden = !list.length || !!signedName; choose($("me"), "Choose your name", list.map(m => m.name)); $("me").value = list.some(m => m.name === me) ? me : "";
   choose($("rpWho"), "Everyone", names());
 }
 function redraw() { drawEvents(); drawReport() }

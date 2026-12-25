@@ -61,7 +61,7 @@ function settle() { marks = {}; for (const r of data.rows) marks[id(r)] = waitin
 async function push(r) {
   const s = waiting[id(r)]; if (s === undefined) return null;
   try {
-    const a = await api("/status", {id: r.id, status: s});
+    const a = await api("/status", {id: r.id, status: s, was: r.status || ""});
     if (waiting[id(r)] === s) { delete waiting[id(r)]; r.status = a.status; r.follow = a.follow }
     kept.set("waiting", waiting); return a;
   } catch (e) { if (e.status === 404 || e.status === 400) { delete waiting[id(r)]; kept.set("waiting", waiting) } return null }
@@ -75,10 +75,11 @@ async function mark(r, s, undo) {
   const tell = more => tellAll(text + more, undo ? null : () => mark(r, before, true), undo || !r.id ? null : {text: ["Quoted", "Won"].includes(s) && !r.own?.value ? "Add order value" : ACTIVE.includes(s) && !(r.own?.name || r.sheet?.phone) ? "Add contact" : "Open", act: () => openLead(r, ["Quoted", "Won"].includes(s) ? "value" : "name")});
   tell(" Saving…");
   const a = await push(r);
+  if (a?.conflict) { settle(); draw(); drawReport(); return tellAll(`${name}: a colleague already changed this to ${a.status || "To review"}, so that was kept.`, null, {text: `Change to ${s || "To review"}`, act: () => mark(r, s)}) }
   if (marks[id(r)] !== s) return;
   if (a && s === "Contacted" && me && !r.own?.owner) saveLead(r, {set: {owner: me}}).then(() => { draw(); drawReport() }).catch(() => {});
   settle(); draw(); drawReport();
-  tell(!a ? " Saved on this computer. It will be sent when the server can be reached." : (a.sheet === false ? " Saved. Your sheet could not be reached, so it will be updated within the hour." : " Saved.")
+  tell(!a ? " Saved on this computer. It will be sent when the server can be reached." : " Saved."
     + (s === "Contacted" && a.follow ? ` Follow up on ${short(day(a.follow))}.` : ""));
 }
 async function resend() {
@@ -86,6 +87,30 @@ async function resend() {
   for (const r of left) await push(r);
   settle(); draw(); drawReport();
 }
+// What colleagues change shows up by itself. The server is asked every 15 seconds while the page is in view.
+let stale = false, looking = false;
+async function look() {
+  if (!data || document.hidden || looking) return; looking = true;
+  try {
+    const c = await api("/changes?since=" + data.at), have = new Map(data.rows.map(r => [r.id, r])); data.at = c.at;
+    for (const n of c.rows) {
+      const r = have.get(n.id); if (!r) { data.rows.push(n); stale = true; continue }
+      if (JSON.stringify(r) === JSON.stringify(n)) continue;
+      for (const k of Object.keys(r)) if (!(k in n)) delete r[k];
+      Object.assign(r, n); stale = true;   // the same object, because an open form may be using it
+    }
+    if (c.updated !== data.updated || c.total !== data.rows.length) { await load(); stale = true }
+    if (c.team !== teamAt) { teamAt = c.team; sync() }
+  } catch {}
+  looking = false;
+}
+// Drawn only while nobody is tapping or typing, so that nothing moves under a finger.
+setInterval(() => {
+  if (!stale || typing() || Date.now() - lastUse < (document.activeElement?.tagName === "SELECT" ? 20e3 : 2500)) return;
+  stale = false; settle(); draw(); drawReport();
+}, 1000);
+setInterval(look, 15e3); addEventListener("visibilitychange", () => { if (!document.hidden) look() });
+let teamAt = 0;
 async function load() { const d = await api("/data"); if (!d.updated) throw Error("The first update is still running. Try again in a few minutes."); data = d; settle() }
 function el(tag, cls, text) { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e }
 const ORDER = ["New office", "New factory", "Hiring 100+", "New HR leader", "New hospital", "New school", "New college", "Real estate launch", "New hotel", "New showroom", "Medical device launch", "Product launch", "Big order win", "Merger", "Award win", "Funding", "Milestone", "Hiring"];
@@ -153,7 +178,7 @@ function contactFields(form, own, extra) {
 }
 function editor(r) {
   const box = el("div", "", ""), b = button(r.own?.name || r.sheet?.phone || r.sheet?.email ? "Edit" : "Add contact", () => {
-    const own = r.own || {}, won = marks[id(r)] === "Won";
+    const own = r.own || {}, won = marks[id(r)] === "Won", first = {value: own.value, owner: own.owner, stock: own.stock, low: own.low, name: own.name, role: own.role, phone: own.phone || r.sheet?.phone, email: own.email || r.sheet?.email, linkedin: own.linkedin || r.sheet?.person};
     const form = el("form", "grid", ""), at = contactFields(form, {...own, phone: own.phone || r.sheet?.phone, email: own.email || r.sheet?.email, linkedin: own.linkedin || r.sheet?.person}, []), said = el("p", "wide", "");
     const [ownerBox, owner] = field("Owner", "select", own.owner, () => {}, [["", names().length ? "Nobody yet" : "Add your team in Report"], ...names().map(n => [n, n])]);
     const [valueBox, value] = field("Order value, such as 12L", "input", own.value ? rupees(own.value).replace("₹", "") : "", () => {}); at.value = value; at.owner = owner; form.append(ownerBox, valueBox);
@@ -164,6 +189,8 @@ function editor(r) {
       e.preventDefault(); const money = amount(value.value); if (Number.isNaN(money)) { said.textContent = "Type the value like 12L, 1.5 cr or 1200000."; value.focus(); return }
       const set = {value: money, owner: owner.value}; for (const k of ["name", "role", "phone", "email", "linkedin"]) set[k] = at[k].value.trim();
       if (won) for (const k of ["stock", "low"]) set[k] = at[k].value === "" ? null : +at[k].value;
+      // Only what this person changed, so that a colleague's change to another box stays.
+      for (const k of Object.keys(set)) if (String(set[k] ?? "") === String(first[k] ?? "")) delete set[k];
       go.disabled = true; said.textContent = "Saving…";
       try { await saveLead(r, {set, note: note.value}); box.replaceChildren(); draw(); drawReport(); tellAll(`${r.company}: saved.`) } catch (x) { said.textContent = x.status ? x.message : "The server could not be reached. Try again."; go.disabled = false }
     };
@@ -234,7 +261,7 @@ function lead(r, where) {
   if (dial(sheet.phone)) go("WhatsApp", "https://wa.me/" + dial(sheet.phone));
   if (/^[^\s@]+@[^\s@]+$/.test(mail)) go(sheet.email ? "Email" : "Email " + mail.split("@")[0] + "@", "mailto:" + encodeURIComponent(mail).replace("%40", "@"));
   if ((sheet.person || "").startsWith("https://")) go("Contact on LinkedIn", sheet.person);
-  else if ((r.find_contact || "").startsWith("https://")) go("Find contact", r.find_contact);
+  else if ((r.find_contact || "").startsWith("https://")) go("Find on LinkedIn", r.find_contact);
   if (r.company) acts.append(keepForm(where, "giftflow", r, () => giftflow("lead", r.id, {name: own.name, company: r.company, phone: sheet.phone, email: sheet.email, city: (r.places || [])[0], note: [r.why, r.title, r.url].filter(Boolean).join(". ")})));
   const more = el("details", "soft", ""); more.append(el("summary", "", "Details"));
   if (sheet.line) {
@@ -301,10 +328,11 @@ function draw() {
 }
 function link(text, url) { const a = el("a", "", text); if (url.startsWith("https://")) a.href = url; a.target = "_blank"; a.rel = "noreferrer"; return a }
 const search = words => "https://www.google.com/search?q=" + encodeURIComponent(words);
-const day = s => new Date(s + "T00:00:00");
-const today = () => new Date(new Date().toDateString());
+// Dates are asked for thousands of times in one drawing, so each is worked out once. Nobody changes the date they are given: add() makes a new one.
+const days = new Map(), day = s => { let d = days.get(s); if (!d) days.set(s, d = new Date(s + "T00:00:00")); return d };
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()) };
 const past = e => e.end ? day(e.end) < today() : !!e.start && new Date(+e.start.slice(0, 4), +e.start.slice(5, 7), 1) <= today();
-const short = d => d.toLocaleDateString("en-IN", {day: "numeric", month: "short"});
+const dayMonth = new Intl.DateTimeFormat("en-IN", {day: "numeric", month: "short"}), short = d => dayMonth.format(d);
 function when(e) {
   if (!e.start) return "Date to confirm";
   if (!e.end) return "Date to confirm";
@@ -331,7 +359,7 @@ function companiesIn(city) {
   return cache[city] ||= data.rows.filter(r => r.company && marks[id(r)] !== "Skipped"
     && ((r.places || []).includes(city) || new RegExp("\\b(" + (ALSO[city] || city) + ")\\b", "i").test(r.title)));
 }
-const near = e => e.end ? events().filter(o => o !== e && o.end && !past(o) && o.city === e.city && evMarks[o.name] !== "Skipped"
+const near = e => cache["near " + e.name] ||= e.end ? events().filter(o => o !== e && o.end && !past(o) && o.city === e.city && evMarks[o.name] !== "Skipped"
   && day(o.start) <= add(day(e.end), 3) && day(o.end) >= add(day(e.start), -3)) : [];
 const clashes = e => e.end ? events().filter(o => o !== e && o.end && evMarks[o.name] === "Going" && o.city !== e.city && o.start <= e.end && o.end >= e.start) : [];
 // A 0 to 100 guide built only from the points listed in "why".
@@ -410,7 +438,11 @@ function row(e) {
   s.onchange = () => { change("plans", e.name, {status: s.value}); drawEvents(); drawReport() };
   li.append(left, mid, s); return li;
 }
-function drawEvents() {
+// Pages out of sight are drawn when someone opens them, so that a tap on Leads never waits for the Report.
+const later = {events: false, report: false};
+function drawEvents(now) {
+  if (!now && $("events").hidden) { cache = {}; later.events = true; return }
+  later.events = false;
   if (!data.events) { $("evMeta").textContent = "The events could not be loaded in this update."; return }
   for (const [i, key] of [["evCity", "city"], ["evKind", "kind"]]) {
     const have = [...$(i).options].map(o => o.value);
@@ -435,7 +467,8 @@ function show(tab) {
   if ($(tab).hidden) { $("said").hidden = true; scrollTo(0, 0) }
   for (const [t, b] of Object.entries(TABS)) { $(t).hidden = t !== tab; $(b).ariaPressed = String(b === TABS[tab]) }
   if (tab === "places") openPlaces();
-  if (tab === "report") drawReport();
+  if (tab === "report" && later.report) drawReport();
+  if (tab === "events" && later.events) drawEvents();
   if (tab === "settings") drawSettings();
   // Kept in the address, so a refresh and the back button return to the same tab.
   if (location.hash.slice(1) !== tab) history[location.hash ? "pushState" : "replaceState"](null, "", "#" + tab);
@@ -460,10 +493,12 @@ function inReport() {
   const last = add(today(), +$("rpDays").value);
   return events().filter(e => !past(e) && e.end && day(e.start) <= last && evMarks[e.name] !== "Skipped" && (!$("rpCity").value || e.city === $("rpCity").value));
 }
-const byScore = list => [...list].sort((a, b) => rate(b).points - rate(a).points);
+const byScore = list => list.map(e => [rate(e).points, e]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
 const leads = () => data.rows.filter(r => r.company && marks[id(r)] !== "Skipped");
 const toContact = () => data.rows.filter(r => r.company && !marks[id(r)]);
-function drawReport() {
+function drawReport(now) {
+  if (!now && $("report").hidden) { cache = {}; drawTeam(); later.report = true; return }
+  later.report = false;
   if (!data.events) { $("rpMeta").textContent = "The events could not be loaded in this update."; return }
   cache = {};
   const have = [...$("rpCity").options].map(o => o.value);
@@ -517,18 +552,20 @@ function restoreFilters() {
   for (const i of FILTERS) if (f[i] !== undefined) { $(i).value = f[i]; if ($(i).selectedIndex === -1) $(i).selectedIndex = 0 }
 }
 addEventListener("pagehide", () => { if (data) saveFilters() });
+let signedName = "";   // set for people with a sign-in of their own
+function signedAs(m) { logoutAfter = m.logout; signedName = m.name || ""; if (signedName) me = signedName }
 async function start() {
   await load();
   $("wait").hidden = $("login").hidden = true; $("app").hidden = false;
   // The lists of places, cities and people are filled by the first drawing, so a saved choice can only be put back after it.
-  draw(); drawEvents(); drawReport(); restoreFilters(); draw(); drawEvents(); drawReport();
+  draw(); drawEvents(true); drawReport(true); restoreFilters(); draw(); later.events = later.report = true;
   show(location.hash.slice(1)); resend(); sync();
   setInterval(refresh, 30 * 60 * 1000);
 }
 $("login").querySelector("form").onsubmit = async e => {
   e.preventDefault(); const b = $("login").querySelector("button");
   $("err").textContent = "Opening…"; b.disabled = true;
-  try { await api("/login", {proof: await proof($("pw").value)}); const m = await api("/me"); logoutAfter = m.logout; $("pw").value = ""; await start(); $("err").textContent = "" }
+  try { await api("/login", {proof: await proof($("pw").value)}); signedAs(await api("/me")); $("pw").value = ""; await start(); $("err").textContent = "" }
   catch (x) { $("err").textContent = x.status ? x.message : x instanceof TypeError ? "The server could not be reached. Check your connection." : x.message }
   b.disabled = false;
 };
@@ -540,7 +577,7 @@ $("idle").lastChild.onclick = () => { active = true; api("/touch", {}).catch(() 
 // A refresh of the page continues the same sign-in.
 async function resume() {
   let said = ""; try { said = sessionStorage.said || ""; delete sessionStorage.said } catch {}
-  try { const m = await api("/me"); logoutAfter = m.logout; await start() }
+  try { signedAs(await api("/me")); await start() }
   catch (e) {
     // No answer is not a sign-out: wait for the server instead of asking for the password again.
     if (!e.status || e.status >= 500) { if (data) return; try { if (said) sessionStorage.said = said } catch {} $("wait").textContent = e.status || e instanceof TypeError ? "The server could not be reached. Trying again…" : e.message; setTimeout(resume, 5000); return }
@@ -555,8 +592,8 @@ $("st").oninput = () => { limit = 15; if ($("st").value !== "open") cat = "all";
 function showDue() { only = null; for (const i of ["q", "sector", "place", "own"]) $(i).value = ""; $("st").value = "due"; $("st").oninput(); show("signals") }
 $("due").lastChild.onclick = showDue;
 $("more").onclick = () => { limit += 15; draw() };
-for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt", "evSort"]) $(i).oninput = drawEvents;
-for (const i of ["rpDays", "rpCity"]) $(i).oninput = drawReport;
+for (const i of ["evQ", "evCity", "evKind", "evFit", "evSt", "evSort"]) $(i).oninput = () => drawEvents();
+for (const i of ["rpDays", "rpCity"]) $(i).oninput = () => drawReport();
 $("tabToday").onclick = () => show("today");
 $("focus").lastChild.onclick = () => { only = null; if (!$("st").value) $("st").value = "open"; draw() };
 $("tabSignals").onclick = () => show("signals");
@@ -589,7 +626,8 @@ addEventListener("keydown", e => { const m = document.querySelector(".menu"); if
 
 // A company the team found itself: a referral, a walk-in or someone from their network.
 function addForm(start = {}) {
-  const form = el("form", "card grid", ""), said = el("p", "wide", ""), [cBox, company] = field("Company", "input", start.company, () => {}), [cityBox, city] = field("City", "input", start.city, () => {});
+  const form = el("form", "card grid", ""), said = el("p", "wide", ""), head = el("div", "acts wide", ""), [cBox, company] = field("Company", "input", start.company, () => {}), [cityBox, city] = field("City", "input", start.city, () => {});
+  head.append(el("span", "soft", "Add one company here, or bring in a whole list."), button("Import a list", importForm)); if (!start.company) form.append(head);
   company.required = true; company.maxLength = 100; city.maxLength = 60; form.append(cBox, cityBox);
   const [sBox, sector] = field("Type", "select", start.sector || "Other companies", () => {}, [...new Set(["Technology", HEALTH, LEARN, HOMES, WORKS, SHOPS, STAY, "Banks and finance", "Other companies"])].map(s => [s, s])); form.append(sBox);
   const [fBox, source] = field("How you found them", "input", start.source, () => {}); source.maxLength = 200; form.append(fBox);
@@ -601,7 +639,7 @@ function addForm(start = {}) {
       const a = await api("/lead/add", {company: company.value, city: city.value, sector: sector.value, source: source.value, note: note.value, by: me, owner: me, ...Object.fromEntries(Object.entries(at).map(([k, x]) => [k, x.value]))});
       await load(); $("addBox").replaceChildren(); const r = data.rows.find(x => x.id === a.row.id) || a.row;
       only = {label: r.company, ids: new Set([id(r)])}; cat = "all"; for (const i of ["q", "sector", "place", "own", "st"]) $(i).value = ""; draw(); drawReport(); show("signals");
-      tellAll(a.existed ? `${r.company} was already in your list. The contact was added to it.` : `${r.company} is now in your leads.`);
+      tellAll(a.existed ? `${r.company} was already in your list. Anything new was added to it.` : `${r.company} is now in your leads.`);
     } catch (x) { said.textContent = x.status ? x.message : "The server could not be reached. Try again."; go.disabled = false }
   };
   $("addBox").replaceChildren(form); show("signals"); scrollTo(0, 0); (start.company ? at.phone : company).focus();

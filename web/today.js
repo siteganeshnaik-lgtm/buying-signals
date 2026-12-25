@@ -78,7 +78,7 @@ function drawToday() {
   const count = {}, picks = []; for (const r of strongest(open)) { const s = r.sector || ""; if ((count[s] = (count[s] || 0) + 1) <= 2) picks.push(r); if (picks.length === 10) break }
   fill("tdList", picks); $("tdList").hidden = !picks.length; $("tdNone").hidden = !!picks.length;
   const due = data.rows.filter(isDue), met = late();
-  $("tdMeta").textContent = new Date().toLocaleDateString("en-IN", {weekday: "long", day: "numeric", month: "long"});
+  $("tdMeta").textContent = new Date().toLocaleDateString("en-IN", {weekday: "long", day: "numeric", month: "long"}) + (signedName ? `. Signed in as ${signedName}.` : "");
   $("tdNow").hidden = !due.length; fill("tdFollow", strongest(due).slice(0, 6));
   // The goal the admin set: so many clients of at least this order value.
   const big = data.rows.filter(r => marks[id(r)] === "Won" && (!data.goal?.value || r.own?.value >= data.goal.value)).length, talks = data.rows.filter(r => ACTIVE.includes(marks[id(r)])).reduce((n, r) => n + (r.own?.value || 0), 0);
@@ -110,6 +110,8 @@ function drawToday() {
   const seen = {}, shownGaps = gaps.filter(m => (seen[m.sector] = (seen[m.sector] || 0) + 1) <= 2).slice(0, 6);
   $("tdGaps").replaceChildren(...(shownGaps.length ? shownGaps.map(m => li(`${m.sector} in ${m.place}`, [`${m.contacted} of ${m.found} contacted.`], button("Show them", () => focusOn(`${m.sector} in ${m.place}, not contacted yet`, m.rows)))) : [li("No big gaps right now.", [])]));
 }
+if (!kept.get("helped", false)) $("tdHelp").open = true;
+$("tdHelp").ontoggle = () => { if (!$("tdHelp").open) kept.set("helped", true) };
 $("askForm").onsubmit = async e => {
   e.preventDefault(); const b = $("askForm").querySelector("button"), out = $("askOut"); b.disabled = true; out.hidden = false; out.textContent = "Thinking… this can take up to 20 seconds.";
   try { out.textContent = (await api("/ask", {question: $("askQ").value})).text + "\n\nAI can make mistakes. Check a company before you contact it." } catch (x) { out.textContent = x.status ? x.message : "The server could not be reached. Try again." }

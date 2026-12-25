@@ -6,7 +6,7 @@
 
 Needs Python 3.11+. Building the site also needs the `cryptography` package.
 """
-import argparse, base64, csv, html, json, math, os, re, sys, time, tomllib
+import argparse, base64, csv, html, json, math, os, re, subprocess, sys, time, tomllib
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -358,12 +358,22 @@ def by_company(rows, cfg):
 SHEET_NAMES = {"New factory": "New office"}
 
 
+def app_scores(rows):
+    """The app's own score for each row (worker/insight.js), so that the sheet shows the same number. Without Node the news score stays."""
+    try:
+        out = subprocess.run(["node", str(Path(__file__).parent / "worker/score.mjs")], input=json.dumps(rows), capture_output=True, text=True, timeout=60, check=True).stdout
+        return [r | {"score": score, "priority": priority} for r, (score, priority) in zip(rows, json.loads(out), strict=True)]
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        print(f"::warning::The sheet has the older score: {type(e).__name__}")
+        return rows
+
+
 def send_to_sheet(rows, url):
     """Post the rows to the Google Sheet's own script. Return (problem, answer). The address is a secret, so never print it."""
     if not url.startswith("https://script.google.com/macros/s/"):
         return "the SHEET_WEBHOOK secret is not a Google Apps Script web app address", {}
     # The first version of the sheet's script picked an opening line by "signal" and knew a new factory as a new office.
-    body = json.dumps({"rows": [{k: v for k, v in r.items() if k != "news"} | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in rows if r["company"]][:500]}).encode()
+    body = json.dumps({"rows": [{k: v for k, v in r.items() if k != "news"} | {"signal": SHEET_NAMES.get(r["signal"], r["signal"])} for r in app_scores([r for r in rows if r["company"]][:500])]}).encode()
     try:
         req = urllib.request.Request(url, body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=120) as r:
@@ -458,7 +468,7 @@ def main():
         print(f"::warning::Google Sheet not updated: {problem}" if problem else "Google Sheet updated")
         if "rows" in answer:
             # The address is stored inside the encrypted file, so the signed-in app can save a status to the sheet.
-            payload |= {"rows": add_sheet(rows, answer), "sheet": {"open": answer.get("url", ""), "post": sheet}}
+            payload |= {"rows": add_sheet(rows, answer), "sheet": {"open": answer.get("url", ""), "post": sheet, "v": answer.get("v", 4)}}
     # For publish.py, which sends it to the app's server. Never publish this folder: it is not encrypted.
     Path("build").mkdir(exist_ok=True)
     Path("build/payload.json").write_text(json.dumps(payload))

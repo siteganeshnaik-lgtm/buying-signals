@@ -62,10 +62,13 @@ class Refused extends Error { constructor(status, message, extra = {}) { super(m
 export class Store extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.sql = ctx.storage.sql; this.calls = new Map();
+    this.calls = new Map(); this.pulse = null;
+    // The app asks "anything new?" all day. The answer is kept in memory until something is written, because Cloudflare counts every row read.
+    this.sql = {exec: (q, ...a) => { if (!/^\s*SELECT/i.test(q) && /\b(leads|own|found|team|history|kv)\b/.test(q)) this.pulse = null; return ctx.storage.sql.exec(q, ...a) }};
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS leads(id TEXT PRIMARY KEY, data TEXT, sheet TEXT, status TEXT, status_at INTEGER, follow TEXT, pending INTEGER, live INTEGER, first INTEGER, changed INTEGER);
+      CREATE INDEX IF NOT EXISTS leads_changed ON leads(changed);
       CREATE TABLE IF NOT EXISTS team(kind TEXT, key TEXT, data TEXT, at INTEGER, PRIMARY KEY(kind, key));
       CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, team TEXT, made INTEGER, seen INTEGER, admin_until INTEGER, agent TEXT);
       CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, name TEXT, hash TEXT UNIQUE, hint TEXT, private INTEGER, write INTEGER, made INTEGER, used INTEGER);
@@ -75,6 +78,9 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS handed(kind TEXT, id TEXT, at INTEGER, PRIMARY KEY(kind, id));
       CREATE TABLE IF NOT EXISTS history(id TEXT, signal TEXT, at INTEGER, title TEXT, PRIMARY KEY(id, signal));
       CREATE TABLE IF NOT EXISTS found(id TEXT PRIMARY KEY, data TEXT, at INTEGER, auto INTEGER);
+      CREATE TABLE IF NOT EXISTS staff(id TEXT PRIMARY KEY, name TEXT, role TEXT, hash TEXT UNIQUE, made INTEGER, seen INTEGER);
+      CREATE TABLE IF NOT EXISTS whose(hash TEXT PRIMARY KEY, staff TEXT);
+      CREATE TABLE IF NOT EXISTS tosheet(id TEXT PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS blocked(hash TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS guess(id TEXT PRIMARY KEY, sector TEXT);
       CREATE TABLE IF NOT EXISTS own(id TEXT PRIMARY KEY, data TEXT);
@@ -96,14 +102,14 @@ export class Store extends DurableObject {
       // The app's own calls. Another site cannot make them with this browser's sign-in.
       if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) throw new Refused(403, "This call must come from the app.");
       if (way === "POST /login") return await this.login(request);
-      const me = await this.session(request);
+      const me = await this.session(request), as = b => me.staff ? {...b, by: me.staff.name} : b;
       const route = {
         "GET /me": () => json(this.me(me)), "POST /touch": () => json({ok: true}), "POST /logout": () => this.logout(me),
-        "GET /data": () => json(this.data()), "POST /status": async () => json(await this.mark(await this.body(request))),
-        "POST /lead": async () => json(await this.edit(await this.body(request))), "POST /lead/add": async () => json(await this.addLead(await this.body(request))),
+        "GET /data": () => json(this.data()), "GET /changes": () => json(this.changes(Number(url.searchParams.get("since")) || 0)), "POST /status": async () => json(await this.mark(await this.body(request))),
+        "POST /lead": async () => json(await this.edit(as(await this.body(request)))), "POST /lead/add": async () => json(await this.addLead(as(await this.body(request)))), "POST /lead/import": async () => json(await this.importLeads(as(await this.body(request)))),
         "POST /find": async () => json(await this.find(await this.body(request))), "POST /block": async () => json(await this.block(await this.body(request))),
         "POST /follow": async () => json(this.followOn(await this.body(request))),
-        "POST /team": async () => json(await this.team(await this.body(request))),
+        "POST /team": async () => json(await this.team(await this.body(request), me.staff?.name)),
         "POST /write": async () => json(await this.write(await this.body(request))), "POST /ask": async () => json(await this.ask(await this.body(request))),
         "POST /handover": async () => json(await this.handover(await this.body(request))),
         "POST /admin/setup": async () => this.adminSetup(me, await this.body(request)),
@@ -139,11 +145,12 @@ export class Store extends DurableObject {
   async login(request) {
     const wrong = this.guard(request), {proof} = await this.body(request);
     if (!this.env.TEAM_HASH) throw new Refused(503, "The app is still being set up. Try again in a few minutes.");
-    const isTeam = same(await sha(text(proof)), this.env.TEAM_HASH), admin = !isTeam && await this.isAdmin(text(proof));
-    if (!isTeam && !admin) { wrong(); throw new Refused(401, "That password is not right.") }
-    const token = random(32), now = Date.now();
+    const given = await sha(text(proof)), isTeam = same(given, this.env.TEAM_HASH), admin = !isTeam && await this.isAdmin(text(proof)), [staff] = this.all("SELECT * FROM staff WHERE hash = ?", given);
+    if (isTeam && this.settings().ownOnly) throw new Refused(401, "The shared password is switched off. Use your own password.");
+    if (!isTeam && !admin && !staff) { wrong(); throw new Refused(401, "That password is not right.") }
+    const token = random(32), now = Date.now(); if (staff) this.sql.exec("INSERT INTO whose VALUES(?, ?)", await sha(token), staff.id);
     this.sql.exec("INSERT INTO sessions VALUES(?, ?, ?, ?, ?, ?)", await sha(token), this.env.TEAM_HASH, now, now, admin ? now + ADMIN_FOR : 0, text(request.headers.get("User-Agent")));
-    this.note(admin ? "Signed in with the admin password" : "Signed in");
+    this.note(staff ? `${staff.name} signed in` : admin ? "Signed in with the admin password" : "Signed in with the shared password");
     return json({ok: true}, 200, {"Set-Cookie": `__Host-session=${token}; Path=/; Max-Age=15552000; Secure; HttpOnly; SameSite=Strict`});
   }
   async session(request) {
@@ -151,19 +158,21 @@ export class Store extends DurableObject {
     if (!token) throw new Refused(401, "Please sign in.");
     const hash = await sha(token), [s] = this.all("SELECT * FROM sessions WHERE hash = ?", hash);
     if (!s) throw new Refused(401, "You were signed out.");
-    const limit = this.settings().logout * MIN || 180 * DAY, now = Date.now();
-    if (now - s.seen > limit || s.team !== this.env.TEAM_HASH) {
-      this.sql.exec("DELETE FROM sessions WHERE hash = ?", hash);
-      throw new Refused(401, s.team !== this.env.TEAM_HASH ? "The app password was changed. Sign in with the new one." : "You were signed out because the app was not used for a while.");
+    const limit = this.settings().logout * MIN || 180 * DAY, now = Date.now(); [s.staff] = this.all("SELECT s.* FROM whose w JOIN staff s ON s.id = w.staff WHERE w.hash = ?", hash);
+    // A change of the shared password signs out those who used it, not people with a password of their own.
+    const changed = !s.staff && s.team !== this.env.TEAM_HASH;
+    if (now - s.seen > limit || changed) {
+      this.sql.exec("DELETE FROM sessions WHERE hash = ?", hash); this.sql.exec("DELETE FROM whose WHERE hash = ?", hash);
+      throw new Refused(401, changed ? "The app password was changed. Sign in with the new one." : "You were signed out because the app was not used for a while.");
     }
     // Only real use keeps a session alive. The page's own background updates do not send this header.
     if (request.headers.get("X-Active")) { this.sql.exec("UPDATE sessions SET seen = ? WHERE hash = ?", now, hash); s.seen = now }
     return s;
   }
   settings() { return {logout: 10080, ...this.get("settings", {})} }
-  me(s) { return {admin: s.admin_until > Date.now(), adminSet: !!this.get("admin"), logout: this.settings().logout, idle: Date.now() - s.seen} }
+  me(s) { return {name: s.staff?.name || "", role: s.staff?.role || "", admin: s.admin_until > Date.now(), adminSet: !!this.get("admin"), logout: this.settings().logout, idle: Date.now() - s.seen} }
   logout(s) {
-    this.sql.exec("DELETE FROM sessions WHERE hash = ?", s.hash);
+    this.sql.exec("DELETE FROM sessions WHERE hash = ?", s.hash); this.sql.exec("DELETE FROM whose WHERE hash = ?", s.hash);
     return json({ok: true}, 200, {"Set-Cookie": "__Host-session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict"});
   }
   async saveAdmin(proof) {
@@ -185,10 +194,10 @@ export class Store extends DurableObject {
   }
 
   // ---- What the app shows
-  row(l, earlier = this.all("SELECT count(*) n FROM history WHERE id = ?", l.id)[0].n > 1) {
-    const own = this.own(l.id), r = JSON.parse(l.data), sheet = withOwn(JSON.parse(l.sheet || "{}"), own), [f] = this.all("SELECT data FROM found WHERE id = ?", l.id);
-    const found = f ? JSON.parse(f.data) : null, rating = rate(r, {named: !!own.name || !!found?.people?.some(p => important(p.role) < 2), contact: !!(found?.people?.length || sheet.phone || sheet.email || found?.emails?.length || found?.phones?.length), earlier});
-    return {...r, sheet, own, found, base: r.score || 0, score: rating.score, grade: rating.grade, points: rating.why, priority: LETTER[rating.grade], offer: estimate(r, this.get("kit")), id: l.id, status: l.status, follow: l.follow, first: l.first};
+  row(l, earlier = this.all("SELECT count(*) n FROM history WHERE id = ?", l.id)[0].n > 1, more = null) {
+    const own = more ? more.own.get(l.id) || {} : this.own(l.id), r = JSON.parse(l.data), sheet = withOwn(JSON.parse(l.sheet || "{}"), own), f = more ? more.found.get(l.id) : this.all("SELECT data FROM found WHERE id = ?", l.id)[0]?.data;
+    const found = f ? JSON.parse(f) : null, rating = rate(r, {named: !!own.name || !!found?.people?.some(p => important(p.role) < 2), contact: !!(found?.people?.length || sheet.phone || sheet.email || found?.emails?.length || found?.phones?.length), earlier});
+    return {...r, sheet, own, found, base: r.score || 0, score: rating.score, grade: rating.grade, points: rating.why, priority: LETTER[rating.grade], offer: estimate(r, more ? more.kit : this.get("kit")), id: l.id, status: l.status, follow: l.follow, first: l.first};
   }
   /** What the team typed about a company: contact, owner, order value, stock held and notes. It wins over the sheet. */
   own(id) { const [o] = this.all("SELECT data FROM own WHERE id = ?", id); return o ? JSON.parse(o.data) : {} }
@@ -205,13 +214,26 @@ export class Store extends DurableObject {
     if (drop) own.notes = own.notes.filter(n => n.at !== drop);
     own.notes = own.notes.slice(0, 200);
     this.sql.exec("INSERT OR REPLACE INTO own VALUES(?, ?)", l.id, JSON.stringify(own)); this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", now, l.id);
+    this.forSheet(l.id, this.sheetFields(own, set && typeof set === "object" ? Object.keys(set) : []));
     return {ok: true, own};
+  }
+  sheetFields(own, keys) {
+    const out = {contact: [own.name, own.role].filter(Boolean).join(", "), notes: (own.notes || []).slice(0, 10).map(n => `${isoDay(n.at)}${n.by ? " " + n.by : ""}: ${n.text}`).join("\n")};
+    for (const [k, to] of [["phone", "phone"], ["email", "email"], ["linkedin", "person"], ["owner", "owner"], ["value", "value"]]) if (keys.includes(k)) out[to] = own[k] ?? "";
+    return out;
+  }
+  /** A list from a spreadsheet, at most 100 rows a call. */
+  async importLeads({rows, by}) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 100) throw new Refused(400, "Send 1 to 100 rows at a time.");
+    const out = {ok: true, added: 0, existed: 0, problems: []};
+    for (const r of rows) try { const a = await this.addLead({...r, by}); a.existed ? out.existed++ : out.added++ } catch (e) { if (!(e instanceof Refused)) throw e; out.problems.push(`${text(r?.company, 60) || "A row without a company"}: ${e.message}`) }
+    return out;
   }
   /** A company the team found itself. live = 2 marks it: it is in no news update, so no update may remove it. */
   async addLead(b) {
     const company = text(b.company, 100), now = Date.now(); if (!company) throw new Refused(400, "Type the company's name.");
     let id = (await sha(company.toLowerCase())).slice(0, 16), [l] = this.all("SELECT * FROM leads WHERE id = ?", id);
-    if (!l) { const w = words(company); l = this.all("SELECT * FROM leads").find(o => sameWords(w, words(JSON.parse(o.data).company))) }
+    if (!l) { const w = words(company); l = this.all("SELECT * FROM leads").find(o => w.length && w.join("") === words(JSON.parse(o.data).company).join("")) }
     const existed = !!l, given = {}; for (const k of Object.keys(OWN_TEXT)) if (text(b[k])) given[k] = b[k];
     if (given.linkedin && !/^https:\/\//.test(text(given.linkedin))) throw new Refused(400, "The LinkedIn address must start with https://.");
     if (await this.isBlocked({...given, company})) throw new Refused(409, BLOCKED);
@@ -221,34 +243,52 @@ export class Store extends DurableObject {
         sector: text(b.sector, 60) || "Other companies", ask: "HR head", why: from || "Added by the team", find_contact: "https://www.linkedin.com/search/results/people/?" + new URLSearchParams({keywords: company + " HR head"})};
       this.sql.exec("INSERT INTO leads VALUES(?, ?, '{}', '', ?, '', 0, 2, ?, ?)", id, JSON.stringify(data), now, now, now);
     }
-    await this.edit({id, set: given, note: b.note, by: b.by});
+    // A contact that is already there stays. A different one is kept as a note.
+    const had = this.own(id), set = {}, other = []; for (const [k, v] of Object.entries(given)) if (!had[k]) set[k] = v; else if (k !== "owner" && text(v).toLowerCase() !== had[k].toLowerCase()) other.push(text(v));
+    const value = Number(b.value); if (!had.value && value > 0 && value <= 1e11) set.value = value;
+    await this.edit({id, set, note: [text(b.note, 900), other.length && "Another contact: " + other.join(", ")].filter(Boolean).join(". "), by: b.by});
     const [row] = this.all("SELECT * FROM leads WHERE id = ?", id); if (!existed) this.emit("lead.created", row);
     return {ok: true, existed, row: {...this.row(row), history: []}};
   }
+  /** Leads with everything the app shows about them. For a long list each table is read once, not once for each company. */
+  full(list) {
+    const few = list.length < 40, many = q => few ? list.flatMap(l => this.all(q + " WHERE id = ?", l.id)) : this.all(q), past = {}, byId = q => new Map(many(q).map(x => [x.id, x.data]));
+    for (const h of many("SELECT * FROM history")) (past[h.id] ||= []).push({signal: h.signal, at: h.at, title: h.title});
+    const own = byId("SELECT id, data FROM own"), found = byId("SELECT id, data FROM found"), kit = this.get("kit"); for (const [k, v] of own) own.set(k, JSON.parse(v));
+    return list.map(l => { const history = (past[l.id] || []).sort((x, y) => y.at - x.at); return {...this.row(l, history.length > 1, {own, found, kit}), history} }).sort((a, b) => b.score - a.score || b.base - a.base || (b.date || "").localeCompare(a.date || ""));
+  }
+  shown(more = "", ...args) { return this.full(this.all("SELECT * FROM leads WHERE (live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own)))" + more, ...args)) }
   data() {
-    const past = {}; for (const h of this.all("SELECT * FROM history ORDER BY at DESC")) (past[h.id] ||= []).push({signal: h.signal, at: h.at, title: h.title});
-    const rows = this.all("SELECT * FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own))").map(l => ({...this.row(l, (past[l.id] || []).length > 1), history: past[l.id] || []}))
-      .sort((a, b) => b.score - a.score || b.base - a.base || (b.date || "").localeCompare(a.date || ""));
-    const sheet = this.get("sheet");
-    return {stopped: {...this.stopped(), marks: this.all("SELECT hash FROM blocked").map(b => b.hash)}, goal: this.get("goal"), market: this.market(), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false),
+    const rows = this.shown(), sheet = this.get("sheet");
+    return {at: Date.now(), stopped: {...this.stopped(), marks: this.all("SELECT hash FROM blocked").map(b => b.hash)}, goal: this.get("goal"), market: this.market(), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && {open: sheet.open}, sheetMissed: this.get("sheetMissed", false),
       giftflow: this.get("giftflow") ? Object.fromEntries(this.all("SELECT kind, id, at FROM handed").map(h => [h.kind + "|" + h.id, h.at])) : null};
   }
 
-  async mark({id, status}) {
+  /** What colleagues changed since the last look. The app asks every few seconds, so this reads only what is new. */
+  changes(since) {
+    const at = Date.now(), p = this.pulse ||= {last: this.all("SELECT max(changed) m FROM leads")[0].m || 0, updated: this.get("updated"), team: this.all("SELECT max(at) m FROM team")[0].m || 0, total: this.all("SELECT count(*) n FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own))")[0].n};
+    return {at, total: p.total, updated: p.updated, team: p.team, rows: p.last >= since ? this.shown(" AND changed >= ?", since) : []};
+  }
+
+  async mark({id, status, was}) {
     status = status === "To review" ? "" : text(status);
     if (status && !STATUSES.includes(status)) throw new Refused(400, "Status must be one of: " + STATUSES.join(", ") + ".");
     const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id));
     if (!l) throw new Refused(404, "That company is no longer in the list.");
     const now = Date.now();
+    // Someone else changed it after this person's screen was drawn. Theirs stays, and this person is told.
+    if (typeof was === "string" && l.status !== was && l.status !== status) return {ok: true, conflict: true, status: l.status, follow: l.follow};
     if (l.status !== status) {
       const soon = isoDay(now + 3 * DAY), follow = status === "Won" ? "" : status === "Contacted" && !(l.follow > isoDay(now)) ? soon : l.follow;
       this.sql.exec("UPDATE leads SET status = ?, status_at = ?, follow = ?, pending = 1, changed = ? WHERE id = ?", status, now, follow, now, l.id);
       if (follow !== l.follow || status === "Won") this.sql.exec("DELETE FROM dates WHERE id = ?", l.id);
       if (status === "Won") this.won(l.id, null);
+      if (follow !== l.follow) this.forSheet(l.id, {follow}, false);
       this.emit("lead.status_changed", {...l, status, follow, changed: now}, {previous_status: l.status || "To review"});
     }
-    const saved = await this.toSheet(l.id), [after] = this.all("SELECT * FROM leads WHERE id = ?", l.id);
-    return {ok: true, status: after.status, follow: after.follow, sheet: saved};
+    // The sheet can take several seconds, so nobody waits for it. What fails stays pending for the next update.
+    this.ctx.waitUntil(this.toSheet(l.id)); const [after] = this.all("SELECT * FROM leads WHERE id = ?", l.id);
+    return {ok: true, status: after.status, follow: after.follow};
   }
   /** The follow-up date to use. A date chosen in the app stands until someone changes the date in the sheet. */
   followOf(id, sheet) {
@@ -265,18 +305,26 @@ export class Store extends DurableObject {
     // The sheet's own date is noted at the next update, to notice when someone changes it there.
     const [d] = this.all("SELECT sheet FROM dates WHERE id = ?", l.id);
     this.sql.exec("INSERT OR REPLACE INTO dates VALUES(?, ?, ?)", l.id, follow, d ? d.sheet : null);
+    this.forSheet(l.id, {follow});
     if (l.follow !== follow) { const now = Date.now(); this.sql.exec("UPDATE leads SET follow = ?, changed = ? WHERE id = ?", follow, now, l.id); this.emit("lead.status_changed", {...l, follow, changed: now}, {previous_status: l.status || "To review"}) }
     return {ok: true, follow};
+  }
+  /** Remember what the sheet still has to hear about a company, and tell it. Only version 5 of its script understands this. */
+  forSheet(id, given, send = true) {
+    const [q] = this.all("SELECT data FROM tosheet WHERE id = ?", id); this.sql.exec("INSERT OR REPLACE INTO tosheet VALUES(?, ?)", id, JSON.stringify({...(q ? JSON.parse(q.data) : {}), ...given}));
+    if (send && this.get("sheet")?.v >= 5) this.ctx.waitUntil(this.toSheet(id));
   }
   /** Save a lead's status in the Google Sheet. If that fails it stays pending, and the next update tries again. */
   async toSheet(id) {
     const sheet = this.get("sheet"), [l] = this.all("SELECT * FROM leads WHERE id = ?", id), company = JSON.parse(l.data).company;
-    if (l.live === 2) { this.sql.exec("UPDATE leads SET pending = 0 WHERE id = ?", id); return null }   // the sheet has no row for it
+    const full = sheet?.v >= 5, [q] = this.all("SELECT data FROM tosheet WHERE id = ?", id), extra = full && q ? JSON.parse(q.data) : {};
+    if (l.live === 2 && !full) { this.sql.exec("UPDATE leads SET pending = 0 WHERE id = ?", id); return null }   // the older script cannot add a row for it
     if (!sheet?.post || !company) return null;
     try {
-      const r = await fetch(sheet.post, {method: "POST", signal: AbortSignal.timeout(20e3), body: JSON.stringify({status: {company, status: l.status === "Skipped" ? "Skip" : l.status || "New"}})});
+      const r = await fetch(sheet.post, {method: "POST", signal: AbortSignal.timeout(20e3), body: JSON.stringify({status: {company, ...(l.pending || l.live === 2 || !full ? {status: l.status === "Skipped" ? "Skip" : l.status || "New"} : {}), ...(full && l.live === 2 ? {add: true, why: JSON.parse(l.data).why} : {}), ...extra}})});
       const answer = await r.json();
       if (!answer.ok) return false;
+      if (q && full) this.sql.exec("DELETE FROM tosheet WHERE id = ? AND data = ?", id, q.data);   // unless something was added meanwhile
       this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", this.followOf(id, answer.follow || "") || l.follow, id, l.status);
       return true;
     } catch { return false }
@@ -342,7 +390,7 @@ export class Store extends DurableObject {
   async ask({question}) {
     const q = text(question, 500); if (!q) throw new Refused(400, "Type a question first.");
     const words = q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 3).map(w => w.replace(/(ies|es|s)$/, ""));
-    const rows = this.all("SELECT * FROM leads WHERE live > 0 OR status != ''").map(l => this.row(l)).map(r => ({...r, value: r.own.value, status: r.status || "To review"})).filter(r => r.company);
+    const rows = this.shown().map(r => ({...r, value: r.own.value, status: r.status || "To review"})).filter(r => r.company);
     const line = r => [r.company, r.sector, (r.places || []).join("/"), (r.signals || []).join("+"), r.size, r.grade, r.status, r.follow && "follow up " + r.follow, r.value && "order value " + r.value + " rupees", r.why].filter(Boolean).join("; ").slice(0, 260);
     const rank = r => words.filter(w => line(r).toLowerCase().includes(w)).length * 100 + (r.score || 0);
     const events = (this.get("events")?.events || []).filter(e => e.end >= isoDay(Date.now())).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 12).map(e => `${e.name}; ${e.city}; ${e.start} to ${e.end}; ${e.who}`);
@@ -407,7 +455,7 @@ export class Store extends DurableObject {
   /** The next company to look up by itself: the strongest one not looked up yet, or not for 90 days. One a minute, at most 150 a day. */
   nextFind() {
     if (this.all("SELECT count(*) n FROM found WHERE auto = 1 AND at > ?", Date.now() - DAY)[0].n >= 150) return null;
-    return this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped' AND id NOT IN (SELECT id FROM found WHERE at > ?)", Date.now() - 90 * DAY).map(l => this.row(l)).filter(r => r.company && r.signals?.length).sort((a, b) => b.score - a.score || b.base - a.base)[0]?.id || null;
+    return this.full(this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped' AND id NOT IN (SELECT id FROM found WHERE at > ?)", Date.now() - 90 * DAY)).find(r => r.company && r.signals?.length)?.id || null;
   }
   async findOne() {
     const id = this.nextFind(); this.set("findAt", id ? Date.now() + MIN : 0); if (!id) return;
@@ -422,7 +470,7 @@ export class Store extends DurableObject {
     return Promise.all(keys.map(sha));
   }
   stopped() { return {companies: [], domains: [], ...this.get("stopped", {})} }
-  companyBlocked(name) { const w = words(name); return w.length > 0 && this.stopped().companies.some(c => sameWords(words(c), w)) }
+  companyBlocked(name) { const w = words(name); return w.length > 0 && this.stopped().companies.some(c => { const b = words(c); return b.join("") === w.join("") || (b.length > 1 && b.every((x, i) => x === w[i])) }) }
   domainBlocked(host) { return !!host && this.stopped().domains.some(d => host === d || host.endsWith("." + d)) }
   async isBlocked(person) {
     if (this.companyBlocked(person.company) || this.domainBlocked(text(person.email).toLowerCase().split("@")[1])) return true;
@@ -452,7 +500,7 @@ export class Store extends DurableObject {
     for (const x of this.all("SELECT id, data, sheet FROM leads")) {
       const name = JSON.parse(x.data).company, o = this.own(x.id), sheet = JSON.parse(x.sheet || "{}"), now = Date.now(); let touched = false;
       if (await this.isBlocked({...o, company: name})) { for (const k of ["name", "role", "phone", "email", "linkedin"]) delete o[k]; this.sql.exec("INSERT OR REPLACE INTO own VALUES(?, ?)", x.id, JSON.stringify(o)); touched = true }
-      const clean = await this.cleanSheet(sheet); if (clean !== sheet) { this.sql.exec("UPDATE leads SET sheet = ? WHERE id = ?", JSON.stringify(clean), x.id); touched = true }
+      const clean = await this.cleanSheet(sheet); if (clean !== sheet || touched) this.forSheet(x.id, {contact: "", phone: "", email: "", person: ""}); if (clean !== sheet) { this.sql.exec("UPDATE leads SET sheet = ? WHERE id = ?", JSON.stringify(clean), x.id); touched = true }
       const [f] = this.all("SELECT data FROM found WHERE id = ?", x.id); if (f) {
         const d = JSON.parse(f.data), after = JSON.stringify({...d, emails: await this.keepAllowed(d.emails, e => ({email: e.value})), phones: await this.keepAllowed(d.phones, e => ({phone: e.value})), people: await this.keepAllowed(d.people, e => ({name: e.name, company: name}))});
         if (after !== f.data) { this.sql.exec("UPDATE found SET data = ? WHERE id = ?", after, x.id); touched = true }
@@ -479,11 +527,11 @@ export class Store extends DurableObject {
 
   // ---- The morning report on Telegram. It holds company names and counts, never contact details.
   reportText() {
-    const now = Date.now(), day = isoDay(now), rows = this.all("SELECT * FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped')").map(l => this.row(l)).filter(r => r.company), fresh = rows.filter(r => !r.status && r.first > now - DAY);
+    const now = Date.now(), day = isoDay(now), rows = this.shown().filter(r => r.company), fresh = rows.filter(r => !r.status && r.first > now - DAY);
     const due = rows.filter(r => ["Contacted", "Replied", "Meeting", "Quoted", "Won"].includes(r.status) && r.follow && r.follow <= day), low = rows.filter(r => r.status === "Won" && Number.isFinite(r.own.stock) && Number.isFinite(r.own.low) && r.own.stock <= r.own.low);
     const plans = Object.fromEntries(this.all("SELECT key, data FROM team WHERE kind = 'plans'").map(p => [p.key, JSON.parse(p.data)])), events = (this.get("events")?.events || []).filter(e => plans[e.name]?.status === "Going" && e.start >= day && e.start <= isoDay(now + 7 * DAY));
     const top = (fresh.length ? fresh : rows.filter(r => !r.status)).sort((a, b) => b.score - a.score || b.base - a.base).slice(0, 7);
-    return [`Good morning. ${fresh.length} new ${fresh.length === 1 ? "company" : "companies"} since yesterday.`, "", fresh.length ? "Best new leads:" : "Best leads nobody has contacted:", ...top.map((r, i) => `${i + 1}. ${r.company}: ${r.why.slice(0, 140)}. ${r.grade}, ${r.score}/100.`),
+    return [`Your daily report. ${fresh.length} new ${fresh.length === 1 ? "company" : "companies"} since yesterday.`, "", fresh.length ? "Best new leads:" : "Best leads nobody has contacted:", ...top.map((r, i) => `${i + 1}. ${r.company}: ${r.why.slice(0, 140)}. ${r.grade}, ${r.score}/100.`),
       ...(due.length ? ["", `Follow up today (${due.length}): ${due.slice(0, 10).map(r => r.company).join(", ")}`] : []), ...(low.length ? ["", `Kits running low: ${low.map(r => r.company).join(", ")}`] : []), ...(events.length ? ["", `Your events this week: ${events.map(e => `${e.name}, ${e.city}`).join("; ")}`] : []),
       ...(now - Date.parse(this.get("updated") || 0) > 6 * HOUR ? ["", "Warning: no news update has arrived for more than 6 hours."] : []), ...(this.get("failed", 0) ? ["", `${this.get("failed")} news sources did not answer in the last update.`] : []), "", this.get("report")?.origin || ""].join("\n").trim().slice(0, 4000);
   }
@@ -492,8 +540,8 @@ export class Store extends DurableObject {
     if (!a.ok) throw new Refused(400, r.status === 401 || r.status === 404 ? "Telegram does not know that bot token. Copy it again from BotFather." : "Telegram answered: " + text(a.description));
     return a.result;
   }
-  /** The next time the report is due: eight in the morning in India. */
-  nextReport(now = Date.now()) { const at = Date.parse(isoDay(now) + "T02:30:00Z"); return at > now ? at : at + DAY }
+  /** The next time the report is due, by the clock in India. */
+  nextReport(hour = 8, now = Date.now()) { const at = Date.parse(`${isoDay(now)}T${String(hour).padStart(2, "0")}:00:00+05:30`); return at > now ? at : at + DAY }
 
   /** Send one company or person to GiftFlow as a new lead. Only when someone presses the button, and once for each. */
   async handover({kind, id, again, ...b}) {
@@ -517,9 +565,10 @@ export class Store extends DurableObject {
     return {ok: true, at: Date.now()};
   }
 
-  async team(sent) {
+  async team(sent, by) {
     for (const kind of KINDS) for (const x of (Array.isArray(sent[kind]) ? sent[kind] : []).slice(0, 300)) {
-      const {key, ...value} = x || {}, body = JSON.stringify(value);
+      let {key, only, ...value} = x || {}; if (typeof key === "string" && Array.isArray(only)) { const [o] = this.all("SELECT data, at FROM team WHERE kind = ? AND key = ?", kind, key); if (o) { const was = JSON.parse(o.data); value = {...was, ...Object.fromEntries(only.filter(k => k in value).map(k => [k, value[k]])), by: value.by, at: o.at >= value.at ? o.at + 1 : value.at} } }
+      if (by) value.by = by; const body = JSON.stringify(value);
       if (typeof key !== "string" || !key || key.length > 300 || !(Number(value.at) > 0) || body.length > 5000) continue;
       if (kind === "people" && !value.gone && await this.isBlocked(value)) { this.forget(key, value); continue }
       const [old] = this.all("SELECT data, at FROM team WHERE kind = ? AND key = ?", kind, key);
@@ -545,7 +594,7 @@ export class Store extends DurableObject {
     const key = (request.headers.get("Authorization") || "").replace(/^Bearer /, "");
     if (!this.env.INGEST_KEY || !same(await sha(key), await sha(this.env.INGEST_KEY))) throw new Refused(401, "Wrong key.");
     const sent = await this.body(request);
-    if (sent.reset_admin) { this.sql.exec("DELETE FROM kv WHERE k = 'admin'"); this.sql.exec("UPDATE sessions SET admin_until = 0"); this.note("Admin password removed from GitHub"); return json({ok: true}) }
+    if (sent.reset_admin) { this.sql.exec("DELETE FROM kv WHERE k = 'admin'"); this.sql.exec("UPDATE sessions SET admin_until = 0"); this.set("settings", {...this.settings(), ownOnly: false}); this.note("Admin password removed from GitHub"); return json({ok: true}) }
     if (sent.check_ai) { const [l] = this.all("SELECT * FROM leads WHERE live > 0 LIMIT 1"); const letters = (await this.write({id: l?.id, kind: "whatsapp", language: "English"})).text.length; return json({ok: true, letters, model: this.lastModel}) }
     if (!Array.isArray(sent.rows) || !sent.rows.length || !Date.parse(sent.updated)) throw new Refused(400, "No companies were sent.");
     const at = Date.parse(sent.updated), now = Date.now(), firstRun = this.get("updated") === null;
@@ -582,23 +631,28 @@ export class Store extends DurableObject {
         const main = (d, s) => { const x = JSON.parse(d), y = JSON.parse(s); return JSON.stringify([x.title, x.signals, x.priority, x.url, y.line, y.phone, y.email, y.person, y.notes]) };
         const changed = status !== o.status || follow !== o.follow || !o.live || main(data, sheetText) !== main(o.data, o.sheet) ? now : o.changed;
         if (changed === o.changed && data === o.data && sheetText === o.sheet) continue;
-        this.sql.exec("UPDATE leads SET data = ?, sheet = ?, status = ?, status_at = ?, follow = ?, live = 1, changed = ?, pending = ? WHERE id = ?", data, sheetText, status, status !== o.status ? at : o.status_at, follow, changed, (renamed || o.live === 2) && status ? 1 : o.pending, id);
+        this.sql.exec("UPDATE leads SET data = ?, sheet = ?, status = ?, status_at = ?, follow = ?, live = ?, changed = ?, pending = ? WHERE id = ?", data, sheetText, status, status !== o.status ? at : o.status_at, follow, o.live === 2 && !r.date ? 2 : 1, changed, (renamed || o.live === 2) && status ? 1 : o.pending, id);
         if (status !== o.status) this.emit("lead.status_changed", {...o, data, sheet: sheetText, status, follow, changed}, {previous_status: o.status || "To review"});
       }
       for (const [id, o] of old) if (o.live === 1 && !seen.has(id)) this.sql.exec("UPDATE leads SET live = 0, changed = ? WHERE id = ?", now, id);
       this.sql.exec("DELETE FROM leads WHERE live = 0 AND status = '' AND changed < ? AND id NOT IN (SELECT id FROM own)", now - 90 * DAY);
       this.sql.exec("DELETE FROM history WHERE at < ? OR id NOT IN (SELECT id FROM leads)", now - 365 * DAY);
       this.sql.exec("DELETE FROM found WHERE id NOT IN (SELECT id FROM leads)");
+      this.sql.exec("DELETE FROM tosheet WHERE id NOT IN (SELECT id FROM leads)"); this.sql.exec("DELETE FROM whose WHERE hash NOT IN (SELECT hash FROM sessions)");
       this.sql.exec("DELETE FROM guess WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM own WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM dates WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM sessions WHERE seen < ?", now - 180 * DAY);
       this.set("updated", sent.updated); this.set("failed", sent.failed || 0);
       if (sent.events) this.set("events", sent.events);
-      if (sent.sheet?.post?.startsWith("https://script.google.com/macros/s/")) this.set("sheet", {open: sent.sheet.open, post: sent.sheet.post});
+      if (sent.sheet?.post?.startsWith("https://script.google.com/macros/s/")) {
+        // The first time the sheet can take contacts, it gets everything the team has typed so far.
+        if (sent.sheet.v >= 5 && !(this.get("sheet")?.v >= 5)) for (const l of this.all("SELECT * FROM leads WHERE id IN (SELECT id FROM own)")) { const own = this.own(l.id); this.sql.exec("INSERT OR REPLACE INTO tosheet VALUES(?, ?)", l.id, JSON.stringify({...this.sheetFields(own, Object.keys(own).filter(k => own[k])), ...(l.follow ? {follow: l.follow} : {})})) }
+        this.set("sheet", {open: sent.sheet.open, post: sent.sheet.post, v: sent.sheet.v || 4});
+      }
       this.set("sheetMissed", !sent.sheet);
     });
-    this.ctx.waitUntil((async () => { for (const l of this.all("SELECT id FROM leads WHERE pending = 1 LIMIT 15")) await this.toSheet(l.id); await this.sortOut(); if (!this.get("findAt")) this.set("findAt", now + MIN); await this.wake() })());
+    this.ctx.waitUntil((async () => { for (const l of this.all("SELECT id FROM leads WHERE pending = 1 OR (? AND id IN (SELECT id FROM tosheet)) ORDER BY pending DESC LIMIT 15", this.get("sheet")?.v >= 5 ? 1 : 0)) await this.toSheet(l.id); await this.sortOut(); if (!this.get("findAt")) this.set("findAt", now + MIN); await this.wake() })());
     const looked = this.all("SELECT data FROM found").map(f => JSON.parse(f.data));
     // Counts only, because the log of a public repository is public.
     return json({ok: true, companies: rows.length, added, looked_up: looked.length, sites_read: looked.filter(f => f.site).length, with_contact: looked.filter(f => f.emails.length || f.phones.length).length, with_person: looked.filter(f => f.people?.length).length});
@@ -620,6 +674,26 @@ export class Store extends DurableObject {
         if (!LOGOUT.includes(b.logout)) throw new Refused(400, "Choose one of the listed times.");
         this.set("settings", {...this.settings(), logout: b.logout});
         this.note("Auto logout changed to " + (b.logout ? b.logout + " minutes" : "never")); break;
+      case "POST /admin/staff/add": {
+        const name = text(b.name, 60), role = b.role === "Partner" ? "Partner" : "Staff"; if (!name || !/^[0-9a-f]{64}$/.test(b.proof || "")) throw new Refused(400, "Type the person's name.");
+        const [had] = this.all("SELECT * FROM staff WHERE lower(name) = lower(?)", name), id = had?.id || random(6);
+        if (had && !b.renew) throw new Refused(409, `${had.name} already has a sign-in.`);
+        if (had) this.signOutStaff(id);
+        this.sql.exec("INSERT OR REPLACE INTO staff VALUES(?, ?, ?, ?, ?, 0)", id, had?.name || name, had?.role || role, await sha(b.proof), Date.now());
+        // They also belong in the team list, where owners are chosen.
+        const now = Date.now(); if (!this.all("SELECT data FROM team WHERE kind = 'members'").some(m => { const d = JSON.parse(m.data); return !d.gone && d.name.toLowerCase() === name.toLowerCase() })) this.sql.exec("INSERT OR REPLACE INTO team VALUES('members', ?, ?, ?)", "staff-" + id, JSON.stringify({name, role, by: "", at: now}), now);
+        this.note(had ? `New password made for ${had.name}` : `Sign-in made for ${name}`); break;
+      }
+      case "POST /admin/staff/remove": {
+        const [p] = this.all("SELECT * FROM staff WHERE id = ?", text(b.id)); if (!p) throw new Refused(404, "That sign-in no longer exists.");
+        this.signOutStaff(p.id); this.sql.exec("DELETE FROM staff WHERE id = ?", p.id); this.note(`Sign-in of ${p.name} removed`); break;
+      }
+      case "POST /admin/staff/only": {
+        if (b.on && !this.all("SELECT 1 FROM staff LIMIT 1").length) throw new Refused(400, "Make a sign-in for at least one person first.");
+        this.set("settings", {...this.settings(), ownOnly: !!b.on});
+        if (b.on) this.sql.exec("DELETE FROM sessions WHERE hash != ? AND hash NOT IN (SELECT hash FROM whose)", me.hash);
+        this.note(b.on ? "Shared password switched off" : "Shared password switched on"); break;
+      }
       case "POST /admin/kit": {
         const min = Number(b.min), max = Number(b.max); if (!(min >= 0 && max >= min && max <= 1e7)) throw new Refused(400, "Type the lowest and highest usual price of one kit.");
         this.set("kit", max ? {min, max} : null); this.note("Usual kit price changed"); break;
@@ -627,11 +701,13 @@ export class Store extends DurableObject {
       case "POST /admin/report": {
         if (b.off) { this.sql.exec("DELETE FROM kv WHERE k = 'report'"); this.note("Morning report switched off"); break }
         if (b.test) { const p = this.get("report"); if (!p) throw new Refused(409, "Connect Telegram first."); await this.telegram(p.token, "sendMessage", {chat_id: p.chat, text: this.reportText(), link_preview_options: {is_disabled: true}}); break }
-        const token = text(b.token, 100); if (!/^\d+:[\w-]{30,}$/.test(token)) throw new Refused(400, "Paste the whole token from BotFather.");
+        const now = this.get("report"), hour = b.hour === undefined ? now?.hour ?? 8 : Number(b.hour); if (!(Number.isInteger(hour) && hour >= 5 && hour <= 22)) throw new Refused(400, "Choose an hour between 5 in the morning and 10 at night.");
+        if (!b.token && !b.again) { if (!now) throw new Refused(409, "Connect Telegram first."); this.set("report", {...now, hour, next: this.nextReport(hour)}); await this.wake(); this.note("Hour of the report changed"); break }
+        const token = b.again ? now?.token || "" : text(b.token, 100); if (!/^\d+:[\w-]{30,}$/.test(token)) throw new Refused(400, "Paste the whole token from BotFather.");
         const chats = (await this.telegram(token, "getUpdates", {})).map(u => u.message?.chat || u.my_chat_member?.chat).filter(Boolean), chat = chats.at(-1);
         if (!chat) throw new Refused(409, "The bot has no messages yet. Open your bot in Telegram, press Start, and try again.");
-        this.set("report", {token, chat: chat.id, to: text(chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") || "your chat", 80), origin: new URL(request.url).origin + "/", next: this.nextReport()});
-        await this.telegram(token, "sendMessage", {chat_id: chat.id, text: "Connected. Your report comes here every morning at 8."}); await this.wake(); this.note("Morning report connected to Telegram"); break;
+        this.set("report", {token, chat: chat.id, to: text(chat.title || [chat.first_name, chat.last_name].filter(Boolean).join(" ") || "your chat", 80), origin: new URL(request.url).origin + "/", hour, next: this.nextReport(hour)});
+        await this.telegram(token, "sendMessage", {chat_id: chat.id, text: `Connected. Your daily report comes here at ${hour % 12 || 12} ${hour < 12 ? "in the morning" : hour < 17 ? "in the afternoon" : "in the evening"}.`}); await this.wake(); this.note("Morning report connected to Telegram"); break;
       }
       case "POST /admin/block": await this.block({value: b.value}); break;
       case "POST /admin/unblock": await this.unblock(b.value); break;
@@ -697,10 +773,13 @@ export class Store extends DurableObject {
     }
     return json({ok: true, ...this.adminState(me), ...extra});
   }
+  signOutStaff(id) { this.sql.exec("DELETE FROM sessions WHERE hash IN (SELECT hash FROM whose WHERE staff = ?)", id); this.sql.exec("DELETE FROM whose WHERE staff = ?", id) }
   adminState(me) {
+    const whose = Object.fromEntries(this.all("SELECT w.hash, s.name FROM whose w JOIN staff s ON s.id = w.staff").map(w => [w.hash, w.name]));
     return {
-      about: this.get("about", ""), goal: this.get("goal"), kit: this.get("kit"), report: this.get("report") && {to: this.get("report").to}, stopped: this.stopped(), blocked: this.all("SELECT count(*) n FROM blocked")[0].n, extraAI: this.get("extraAI") && EXTRA[this.get("extraAI").provider].name, settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"), giftflow: this.get("giftflow") && new URL(this.get("giftflow")).hostname,
-      sessions: this.all("SELECT * FROM sessions ORDER BY seen DESC").map(s => ({id: s.hash.slice(0, 12), made: s.made, seen: s.seen, agent: s.agent, here: s.hash === me.hash})),
+      staff: this.all("SELECT s.id, s.name, s.role, s.made, (SELECT max(x.seen) FROM sessions x JOIN whose w ON w.hash = x.hash WHERE w.staff = s.id) seen FROM staff s ORDER BY s.name"),
+      about: this.get("about", ""), goal: this.get("goal"), kit: this.get("kit"), report: this.get("report") && {to: this.get("report").to, hour: this.get("report").hour ?? 8}, stopped: this.stopped(), blocked: this.all("SELECT count(*) n FROM blocked")[0].n, extraAI: this.get("extraAI") && EXTRA[this.get("extraAI").provider].name, settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"), giftflow: this.get("giftflow") && new URL(this.get("giftflow")).hostname,
+      sessions: this.all("SELECT * FROM sessions ORDER BY seen DESC").map(s => ({id: s.hash.slice(0, 12), made: s.made, seen: s.seen, agent: s.agent, name: whose[s.hash] || "", here: s.hash === me.hash})),
       keys: this.all("SELECT id, name, hint, private, write, made, used FROM keys ORDER BY made"),
       hooks: this.all("SELECT * FROM hooks ORDER BY made").map(({secret, auth, ...h}) => ({...h, events: JSON.parse(h.events), auth: !!auth,
         waiting: this.all("SELECT count(*) n FROM outbox WHERE hook = ? AND due IS NOT NULL", h.id)[0].n, failed: this.all("SELECT count(*) n FROM outbox WHERE hook = ? AND due IS NULL", h.id)[0].n})),
@@ -810,7 +889,7 @@ export class Store extends DurableObject {
     const p = this.get("report");
     if (p && p.next <= Date.now()) {
       // Moved on first, so that a problem cannot send the same report again and again.
-      this.set("report", {...p, next: this.nextReport()});
+      this.set("report", {...p, next: this.nextReport(p.hour)});
       try { await this.telegram(p.token, "sendMessage", {chat_id: p.chat, text: this.reportText(), link_preview_options: {is_disabled: true}}) } catch (e) { this.note("The morning report could not be sent: " + e.message) }
     }
     if (p && this.quietAt() && this.quietAt() <= Date.now()) {

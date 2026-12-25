@@ -1,4 +1,7 @@
 // Settings, for the admin only: auto logout, devices, API keys and connections to CRMs. Uses the helpers in app.js and team.js.
+// Each setting under the heading where someone would look for it.
+const SECTIONS = {People: ["Staff sign-ins", "Auto logout", "Signed-in devices"], Selling: ["Your goal", "Order estimate", "AI helper", "Do not contact", "Where contacts come from"], Connections: ["Daily report on Telegram", "GiftFlow", "Automatic push", "API keys"], "Backup and activity": ["Backup and admin password", "Activity"]};
+let setTab = "People";
 let state = null, once = null;   // "once" is a new key or secret, shown until the page is left
 const LOGOUT_TEXT = {0: "Never", 15: "After 15 minutes without use", 30: "After 30 minutes without use", 60: "After 1 hour without use", 240: "After 4 hours without use", 480: "After 8 hours without use", 1440: "After 1 day without use", 10080: "After 7 days without use", 43200: "After 30 days without use"};
 const HOOK_TEXT = {"lead.created": "New companies", "lead.status_changed": "Status changes", "person.saved": "People met at events (needs contact details)"};
@@ -29,7 +32,7 @@ function passwordForm(label, press, save, twice) {
 }
 function askPassword(set, message) {
   const after = path => async p => { await api(path, {proof: p}); say(""); await drawSettings() };
-  const card = el("section", "card", ""); $("setOut").replaceChildren(card); card.append(...(set ? [el("p", "", "Only the admin can open the settings."), passwordForm("Admin password", "Open settings", after("/admin/unlock"))]
+  $("setTabs").hidden = true; const card = el("section", "card", ""); $("setOut").replaceChildren(card); card.append(...(set ? [el("p", "", "Only the admin can open the settings."), passwordForm("Admin password", "Open settings", after("/admin/unlock"))]
     : [el("p", "", "Choose an admin password. Whoever has it can change these settings, so keep it to yourself and make it different from the app password."), passwordForm("New admin password, at least 10 characters", "Save", after("/admin/setup"), true)]));
   say(message || "");
 }
@@ -40,14 +43,25 @@ const sure = (question, go) => () => { if (confirm(question)) go() };
 
 function drawPanel() {
   const s = state, out = [], base = location.origin + "/api/v1"; let card;
-  const part = (title, ...items) => { card = el("section", "card", ""); card.append(el("h2", "", title), ...items); out.push(card) };
-  if (once) out.push(el("p", "hot", once.text), copyLine(once.label, once.value));
+  const part = (title, ...items) => { card = el("section", "card", ""); card.append(el("h2", "", title), ...items); out.push([title, card]) };
+
+  // People with their own password. It is made here in the browser, and only a value worked out from it is sent.
+  const stForm = el("form", "bar", ""), [snBox, sn] = field("Name", "input", "", () => {}), [srBox, sr] = field("Role", "select", "Staff", () => {}, [["Staff", "Staff"], ["Partner", "Partner"]]); sn.required = true; sn.maxLength = 60; stForm.append(snBox, srBox, el("button", "main", "Make a sign-in"));
+  const give = async (name, role, renew) => {
+    once = null; say("Making a password…"); const pick = "abcdefghjkmnpqrstuvwxyz23456789", pw = [...crypto.getRandomValues(new Uint32Array(16))].map((n, i) => (i && i % 4 === 0 ? "-" : "") + pick[n % pick.length]).join("");
+    act("/staff/add", {name, role, renew, proof: await proof(pw)}, () => { once = {text: `Give this password to ${name} yourself. It is shown only once. They open ${location.origin} and type it in the Password box.`, label: `Password for ${name}:`, value: pw}; drawPanel(); scrollTo(0, 0); sync(); return `${name} can sign in now.` });
+  };
+  stForm.onsubmit = e => { e.preventDefault(); give(sn.value.trim(), sr.value) };
+  part("Staff sign-ins", el("p", "soft", "Give each staff member and partner a password of their own. Their notes and leads are then saved under their name, and you can take away one person's access without changing it for the others. Everyone who signs in sees the same leads and contacts. Only the admin password opens Settings."),
+    listOf(s.staff.map(p => [`${p.name}, ${p.role.toLowerCase()}`, [p.seen ? `Last used ${ago(p.seen)}.` : "Not signed in now."], [button("New password", sure(`Make a new password for ${p.name}? The old one stops working.`, () => give(p.name, p.role, true))), button("Remove", sure(`Remove ${p.name}'s sign-in? They are signed out at once.`, () => { once = null; act("/staff/remove", {id: p.id}, `${p.name} can no longer sign in.`) }))]]), "Nobody has their own sign-in yet."), stForm);
+  const [ownLabel, ownOnly] = tick("Switch off the shared password, so that people must use their own", s.settings.ownOnly), ownBox = el("div", "ticks", ""); ownBox.append(ownLabel); card.append(ownBox);
+  ownOnly.onchange = () => { if (ownOnly.checked && !confirm("Sign out everyone who used the shared password? Your admin password still works.")) { ownOnly.checked = false; return } act("/staff/only", {on: ownOnly.checked}, ownOnly.checked ? "The shared password is off." : "The shared password works again.").then(ok => { if (!ok) ownOnly.checked = !!state?.settings.ownOnly }) };
 
   const [box, choice] = field("Sign people out automatically", "select", s.settings.logout, () => act("/settings", {logout: +choice.value}, "Auto logout saved for everyone.").then(() => { logoutAfter = state?.settings.logout ?? logoutAfter }), s.choices.map(c => [c, LOGOUT_TEXT[c]]));
   choice.value = String(s.settings.logout);
   part("Auto logout", el("p", "soft", "A refresh never signs anyone out. This time counts from the last tap, click, scroll or key press."), box);
 
-  part(`Signed-in devices (${s.sessions.length})`, listOf(s.sessions.map(d => [device(d.agent) + (d.here ? " (this one)" : ""), [`Last used ${ago(d.seen)}. Signed in ${ago(d.made)}.`], d.here ? [] : [button("Sign out", () => act("/signout", {id: d.id}, "That device is signed out."))]]), ""));
+  part(`Signed-in devices (${s.sessions.length})`, listOf(s.sessions.map(d => [(d.name ? d.name + ": " : "") + device(d.agent) + (d.here ? " (this one)" : ""), [`Last used ${ago(d.seen)}. Signed in ${ago(d.made)}.`], d.here ? [] : [button("Sign out", () => act("/signout", {id: d.id}, "That device is signed out."))]]), ""));
   if (s.sessions.length > 1) { const p = el("div", "acts", ""); p.append(button("Sign out all other devices", sure("Sign out every device except this one?", () => act("/signout", {}, "All other devices are signed out.")))); card.append(p) }
 
   // What the AI helper knows
@@ -69,18 +83,20 @@ function drawPanel() {
   kForm.onsubmit = e => { e.preventDefault(); act("/kit", {min: +k1.value || 0, max: +k2.value || 0}, "Saved. Leads with a number of people in the news now show an order range.").then(async ok => { if (ok) { await load().catch(() => {}); draw() } }) };
   part("Order estimate", el("p", "soft", "Used to show a rough order value on a lead, such as 200 kits, ₹2 lakh to ₹4 lakh. Everyone who signs in can see that estimate."), kForm);
 
-  // Morning report
-  const tgForm = el("form", "bar", ""), [tgBox, tg] = field("Bot token from BotFather", "input", "", () => {}); tg.type = "password"; tg.required = true; tg.autocomplete = "off"; tgForm.append(tgBox, el("button", "main", "Connect"));
-  tgForm.onsubmit = e => { e.preventDefault(); say("Connecting to Telegram…"); act("/report", {token: tg.value.trim()}, "Connected. Telegram should show a message now.") };
-  const tgOn = el("div", "acts", ""), steps = el("ol", "soft", ""); steps.append(...["In Telegram, search for BotFather, send /newbot and follow its two questions.", "Open the new bot, or add it to your team's group, and send it any message.", "Copy the token BotFather gave you and paste it here."].map(t => el("li", "", t)));
-  tgOn.append(button("Send today's report now", () => act("/report", {test: true}, "Sent.")), button("Switch off", sure("Stop the morning report?", () => act("/report", {off: true}, "The morning report is off."))));
-  part("Morning report on Telegram", el("p", "soft", s.report ? `Sent every morning at 8 to ${s.report.to}. It lists the best new leads and today's follow-ups, without phone numbers or emails.` : "Free. Every morning at 8 it sends the best new leads and today's follow-ups, and tells you if the news updates stop."), ...(s.report ? [tgOn] : [steps, tgForm]));
+  // Daily report on Telegram: connect, change or switch off at any time
+  const tgForm = el("form", "bar", ""), [tgBox, tg] = field(s.report ? "New bot token from BotFather" : "Bot token from BotFather", "input", "", () => {}); tg.type = "password"; tg.required = true; tg.autocomplete = "off"; tgForm.append(tgBox, el("button", "main", "Connect"));
+  tgForm.onsubmit = e => { e.preventDefault(); say("Connecting to Telegram…"); act("/report", {token: tg.value.trim(), hour: +hour.value}, "Connected. Telegram should show a message now.") };
+  const [hourBox, hour] = field("Send it at (India time)", "select", String(s.report?.hour ?? 8), () => { if (s.report) act("/report", {hour: +hour.value}, "The hour is changed.") }, Array.from({length: 18}, (_, i) => [i + 5, `${(i + 5) % 12 || 12} ${i + 5 < 12 ? "AM" : "PM"}`]));
+  const tgOn = el("div", "acts", ""), steps = el("ol", "soft", ""), tgMore = el("details", "", ""); steps.append(...["In Telegram, search for BotFather, send /newbot and follow its two questions.", "Open the new bot, or add it to your team's group, and send it any message.", "Copy the token BotFather gave you and paste it here."].map(t => el("li", "", t)));
+  tgOn.append(button("Send today's report now", () => act("/report", {test: true}, "Sent.")), button("Disconnect", sure("Disconnect Telegram? The daily report stops. You can connect again at any time.", () => act("/report", {off: true}, "Telegram is disconnected."))));
+  tgMore.append(el("summary", "", "Change the chat or the bot"), el("p", "soft", "To send it to another person or group: add the bot there, send it a message in that chat, then press this."), button("Use the newest chat", () => act("/report", {again: true}, r => `Reports now go to ${r.report.to}.`)), el("p", "soft", "To use another bot, paste its token. The present one keeps working until the new one is accepted."), tgForm);
+  part("Daily report on Telegram", el("p", "soft", s.report ? `Connected to ${s.report.to}. It lists the best new leads and the day's follow-ups, without phone numbers or emails.` : "Optional and free. Once a day it sends the best new leads and the follow-ups due, and tells you if the news updates stop. Everything else works without it."), hourBox, ...(s.report ? [tgOn, tgMore] : [steps, tgForm]));
 
   // Do not contact
   const dnForm = el("form", "bar", ""), [dnBox, dn] = field("Email, phone number or web domain", "input", "", () => {}); dn.required = true; dn.autocomplete = "off"; dnForm.append(dnBox, el("button", "main", "Add to the list"), button("Take off the list", () => dn.value.trim() ? act("/unblock", {value: dn.value}, "Taken off the list.") : say("Type what to take off the list.", true)));
   dnForm.onsubmit = e => { e.preventDefault(); if (confirm(`Delete everything about "${dn.value.trim()}" and never show it again?`)) act("/block", {value: dn.value}, "Deleted, and it will not come back.").then(async ok => { if (ok) { places = null; await load().catch(() => {}); draw(); drawReport(); sync() } }) };
   part("Do not contact", el("p", "soft", "When someone asks you to stop, add them here. Their details are deleted from this app and cannot be saved again. Delete them in your Google Sheet and GiftFlow yourself."),
-    listOf([...s.stopped.companies, ...s.stopped.domains].map(x => [x, [], [button("Take off the list", () => act("/unblock", {value: x}, `${x} is off the list. It returns when it is next in the news.`))]]), "No companies or domains yet."), el("p", "soft", `${s.blocked} hidden details of people are on the list. The app keeps only a fingerprint of them, so it cannot show them.`), dnForm);
+    listOf([...s.stopped.companies, ...s.stopped.domains].map(x => [x, [], [button("Take off the list", () => act("/unblock", {value: x}, `${x} is off the list. It returns when it is next in the news.`))]]), "No companies or domains yet."), s.blocked ? el("p", "soft", `${s.blocked} hidden details of people are on the list. The app keeps only a fingerprint of them, so it cannot show them.`) : "", dnForm);
   part("Where contacts come from", el("p", "soft", "The app reads only the public pages of a company's own website, and only where that website allows it. It keeps the page and date for each contact and checks again after 90 days. It never opens LinkedIn, never guesses an email address and never sends a message by itself. Names, phone numbers and emails are not given to the AI. Start with a call or a personal email, and stop when someone asks."));
 
   // GiftFlow
@@ -125,7 +141,9 @@ function drawPanel() {
   part("Backup and admin password", acts, change_);
   const log = el("details", "", ""); log.append(el("summary", "", "Recent activity"), ...s.log.map(l => el("p", "soft", new Date(l.at).toLocaleString("en-IN", {day: "numeric", month: "short", hour: "numeric", minute: "2-digit"}) + ": " + l.what)));
   part("Activity", log);
-  $("setOut").replaceChildren(...out);
+  const chips = Object.keys(SECTIONS), at = t => { const g = SECTIONS[setTab].findIndex(x => t.startsWith(x)); return g < 0 ? 99 : g };
+  $("setTabs").hidden = false; $("setTabs").replaceChildren(...chips.map(c => { const b = button(c, () => { setTab = c; say(""); drawPanel(); $("setTabs").children[chips.indexOf(c)].focus() }); b.ariaPressed = String(c === setTab); return b }));
+  $("setOut").replaceChildren(...(once ? [el("p", "hot", once.text), copyLine(once.label, once.value)] : []), ...out.filter(([t]) => at(t) < 99).sort((a, b) => at(a[0]) - at(b[0])).map(x => x[1]));
 }
 addEventListener("hashchange", () => { once = null });
 resume();

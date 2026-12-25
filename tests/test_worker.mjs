@@ -67,11 +67,11 @@ test("statuses from the app and the sheet: the newer one wins, and nothing is lo
   const cookie = await signIn(), rows = async () => Object.fromEntries((await call("/data", null, {cookie})).body.rows.map(r => [r.company, r]));
   let r = await rows(); assert.equal(r.Acme.status, ""); assert.equal(r.Beta.status, "Skipped"); assert.equal(JSON.stringify(r).includes("macros"), false);
   answer = () => Response.json({ok: true, follow: "2026-12-30"}); clock += 60e3;
-  const m = await call("/status", {id: r.Acme.id, status: "Contacted"}, {cookie}); assert.deepEqual([m.body.sheet, m.body.follow], [true, "2026-12-30"]);
+  const m = await call("/status", {id: r.Acme.id, status: "Contacted"}, {cookie}); assert.equal(m.body.follow, "2026-12-28"); assert.equal((await rows()).Acme.follow, "2026-12-30");
   assert.deepEqual(calls.at(-1).body, {status: {company: "Acme", status: "Contacted"}});
   clock += HOUR; await ingest([lead("Acme", {sheet: {status: "Quoted"}}), lead("Beta", {sheet: {status: "New"}})]);
   r = await rows(); assert.equal(r.Acme.status, "Quoted"); assert.equal(r.Beta.status, "");
-  answer = () => { throw Error("down") }; assert.equal((await call("/status", {id: r.Acme.id, status: "Won"}, {cookie})).body.sheet, false);
+  answer = () => { throw Error("down") }; await call("/status", {id: r.Acme.id, status: "Won"}, {cookie}); assert.equal(store.all("SELECT pending FROM leads WHERE status = 'Won'")[0].pending, 1);
   clock += HOUR; await ingest([lead("Acme", {sheet: {status: "Quoted"}})]); assert.equal((await rows()).Acme.status, "Won");
   answer = () => Response.json({ok: true}); clock += HOUR; await ingest([lead("Acme", {sheet: {status: "Quoted"}})]);   // sent again now
   clock += HOUR; await ingest([lead("Acme")], {sheet: undefined}); r = await rows(); assert.equal(r.Acme.status, "Won"); assert.equal(r.Beta, undefined);
@@ -187,7 +187,7 @@ test("the team can add a lead, its contact, value and notes, and no update remov
   const made = (await call("/lead/add", {company: "Kaveri Mills", city: "Coimbatore", name: "Ravi", phone: "98", note: "Met through a friend", by: "Priya"}, {cookie})).body;
   assert.deepEqual([made.existed, made.row.own.name, made.row.sheet.phone, made.row.own.notes[0].by], [false, "Ravi", "98", "Priya"]);
   assert.equal((await call("/lead/add", {company: "Acme Ltd", name: "Zoya"}, {cookie})).body.existed, true);
-  const {id} = made.row; assert.equal((await call("/status", {id, status: "Quoted"}, {cookie})).body.sheet, null);
+  const {id} = made.row; assert.equal((await call("/status", {id, status: "Quoted"}, {cookie})).body.status, "Quoted");
   assert.equal((await call("/lead", {id, set: {value: 1200000, owner: "Priya"}}, {cookie})).body.own.value, 1200000);
   assert.equal((await call("/lead", {id, set: {value: -5}}, {cookie})).status, 400); assert.equal((await call("/lead", {id, set: {linkedin: "javascript:1"}}, {cookie})).status, 400);
   clock += 200 * 864e5; cookie = await signIn(); const a = await admin(cookie); await ingest([lead("Bolt")]);
@@ -285,4 +285,54 @@ test("the morning report goes to Telegram at eight, once a day, without contact 
   assert.equal(calls.length, 1); assert.equal(calls[0].body.chat_id, 7); assert.match(calls[0].body.text, /1 new company[\s\S]*Acme/); assert.doesNotMatch(calls[0].body.text, /98765/); assert.match(calls[0].body.text, /no news update/);
   clock += 60e3; await store.alarm(); assert.equal(calls.length, 1); assert.equal(alarm, Date.parse("2026-12-27T02:30:00Z"));
   clock += HOUR; await ingest([lead("Acme")]); store.set("findAt", 0); calls = []; clock += 7 * HOUR; await store.alarm(); await store.alarm(); assert.equal(calls.filter(c => /more than 6 hours/.test(c.body?.text)).length, 1);
+});
+
+test("two people at once: the second is told, and different fields of one note are both kept", async () => {
+  await ingest([lead("Acme"), lead("Beta")]); const one = await signIn(), two = await signIn(), {rows, at} = (await call("/data", null, {cookie: one})).body, id = rows.find(r => r.company === "Acme").id;
+  clock += 1000; assert.deepEqual((await call("/changes?since=" + clock, null, {cookie: two})).body.rows, []);
+  await call("/status", {id, status: "Quoted", was: ""}, {cookie: one}); const c = await call("/status", {id, status: "Contacted", was: ""}, {cookie: two}); assert.deepEqual([c.body.conflict, c.body.status], [true, "Quoted"]);
+  assert.equal((await call("/status", {id, status: "Won", was: "Quoted"}, {cookie: two})).body.status, "Won");
+  const {body: ch} = await call("/changes?since=" + (at + 1), null, {cookie: two}); assert.deepEqual(ch.rows.map(r => [r.company, r.status]), [["Acme", "Won"]]); assert.equal(ch.total, 2);
+  const plan = (cookie, more) => call("/team", {plans: [{key: "Expo", at: 10, ...more}]}, {cookie}); await plan(one, {status: "Going", note: "", owner: ""});
+  await plan(one, {status: "Going", note: "Stall 4", owner: "", at: 20, only: ["note"]}); const {body} = await plan(two, {status: "Going", note: "", owner: "Priya", at: 15, only: ["owner"]});
+  const [p] = body.team.plans; assert.deepEqual([p.note, p.owner, p.status, p.at, p.only], ["Stall 4", "Priya", "Going", 21, undefined]);
+});
+
+test("each person can have a sign-in of their own, and it can be taken away", async () => {
+  await ingest([lead("Acme")]); const boss = await signIn(), a = await admin(boss), P = "c".repeat(64), Q = "d".repeat(64);
+  assert.equal((await a("/staff/only", {on: true})).status, 400); assert.equal((await a("/staff/add", {name: "Priya", proof: "x"})).status, 400);
+  const s = await a("/staff/add", {name: "Priya", role: "Partner", proof: P}); assert.equal(s.body.staff[0].name, "Priya"); assert.equal(JSON.stringify(s.body).includes(sha(P)), false); assert.equal((await a("/staff/add", {name: "priya", proof: Q})).status, 409);
+  const priya = await signIn(P), shared = await signIn(); assert.equal((await call("/me", null, {cookie: priya})).body.name, "Priya"); assert.equal((await call("/admin", null, {cookie: priya})).status, 403);
+  const id = (await call("/data", null, {cookie: priya})).body.rows[0].id; assert.equal((await call("/lead", {id, note: "Hi", by: "Someone else"}, {cookie: priya})).body.own.notes[0].by, "Priya");
+  assert.equal((await call("/team", {}, {cookie: priya})).body.team.members[0].name, "Priya");
+  assert.equal((await a("/staff/only", {on: true})).status, 200); assert.equal((await call("/me", null, {cookie: shared})).status, 401); assert.equal((await call("/login", {proof: TEAM})).status, 401); assert.equal((await call("/me", null, {cookie: boss})).status, 200); assert.equal((await call("/me", null, {cookie: priya})).status, 200);
+  store.env.TEAM_HASH = sha("e".repeat(64)); assert.equal((await call("/me", null, {cookie: priya})).status, 200); store.env.TEAM_HASH = sha(TEAM);
+  await a("/staff/add", {name: "Priya", proof: Q, renew: true}); assert.equal((await call("/me", null, {cookie: priya})).status, 401); assert.equal((await call("/login", {proof: P})).status, 401); const again = await signIn(Q); assert.equal((await call("/me", null, {cookie: again})).body.role, "Partner");
+  await a("/staff/remove", {id: s.body.staff[0].id}); assert.equal((await call("/me", null, {cookie: again})).status, 401);
+  await call("/ingest", {reset_admin: true}, {headers: {Authorization: "Bearer ingest"}}); assert.equal((await call("/login", {proof: TEAM})).status, 200);
+});
+
+test("a list can be imported, and nothing that is there is replaced", async () => {
+  await ingest([lead("Acme")]); const cookie = await signIn(), id = (await call("/data", null, {cookie})).body.rows[0].id; await call("/lead", {id, set: {name: "Ravi"}}, {cookie});
+  const {body} = await call("/lead/import", {by: "Priya", rows: [{company: "Acme Ltd", name: "Anu", phone: "9876543210", value: "500000"}, {company: "Kaveri Mills", city: "Coimbatore"}, {company: ""}]}, {cookie});
+  assert.deepEqual([body.added, body.existed, body.problems.length], [1, 1, 1]); const r = (await call("/data", null, {cookie})).body.rows.find(x => x.company === "Acme");
+  assert.deepEqual([r.own.name, r.own.phone, r.own.value], ["Ravi", "9876543210", 500000]); assert.match(r.own.notes[0].text, /Another contact: Anu/); assert.equal((await call("/lead/import", {rows: []}, {cookie})).status, 400);
+});
+
+test("contacts and dates reach a sheet that can take them, without its status being touched", async () => {
+  await ingest([lead("Acme")]); const cookie = await signIn(), id = (await call("/data", null, {cookie})).body.rows[0].id; calls = []; await call("/lead", {id, set: {phone: "98", owner: "Priya"}, note: "Hi"}, {cookie}); assert.equal(calls.length, 0);
+  clock += HOUR; answer = () => Response.json({ok: true, follow: ""}); await ingest([lead("Acme")], {sheet: {...SHEET, v: 5}}); assert.deepEqual(calls.at(-1).body.status, {company: "Acme", contact: "", notes: "2026-12-25: Hi", phone: "98", owner: "Priya"});
+  answer = () => Response.json({ok: true, follow: "2027-01-05"}); await call("/follow", {id, follow: "2027-01-05"}, {cookie}); assert.deepEqual(calls.at(-1).body.status, {company: "Acme", follow: "2027-01-05"}); assert.equal(store.all("SELECT * FROM tosheet").length, 0);
+  answer = () => { throw Error("down") }; await call("/lead", {id, set: {email: "a@b.in"}}, {cookie}); clock += HOUR; answer = () => Response.json({ok: true, follow: ""}); calls = []; await ingest([lead("Acme")], {sheet: {...SHEET, v: 5}}); assert.equal(calls[0].body.status.email, "a@b.in");
+  await call("/lead/add", {company: "Kaveri", phone: "99"}, {cookie}); assert.deepEqual([calls.at(-1).body.status.add, calls.at(-1).body.status.status, calls.at(-1).body.status.phone], [true, "New", "99"]);
+  await call("/block", {id}, {cookie}); assert.equal(calls.at(-1).body.status.phone, "");
+});
+
+test("the Telegram report can be moved to another hour, connected again and switched off", async () => {
+  await ingest([lead("Acme")]); const a = await admin(await signIn()), token = "123456:" + "x".repeat(35), chat = n => answer = () => Response.json({ok: true, result: [{message: {chat: {id: 7, first_name: n}}}]});
+  assert.equal((await a("/report", {hour: 9})).status, 409); chat("Priya"); await a("/report", {token, hour: 9}); assert.equal(store.get("report").next, Date.parse("2026-12-26T03:30:00Z"));
+  const s = await a("/report", {hour: 18}); assert.deepEqual(s.body.report, {to: "Priya", hour: 18}); assert.equal(store.get("report").next, Date.parse("2026-12-25T12:30:00Z")); assert.equal((await a("/report", {hour: 3})).status, 400);
+  chat("Sales team"); assert.deepEqual((await a("/report", {again: true})).body.report, {to: "Sales team", hour: 18});
+  answer = () => Response.json({ok: false, description: "Unauthorized"}, {status: 401}); assert.equal((await a("/report", {token: "9" + token})).status, 400); assert.equal(store.get("report").token, token);   // a wrong new token leaves the old one working
+  await a("/report", {off: true}); assert.equal(store.get("report"), null);
 });

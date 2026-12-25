@@ -63,10 +63,44 @@ function drawPlaces() {
     if (have.has(p.name.toLowerCase())) acts.append(el("span", "soft", "Already in your leads"));
     else { const b = button("Add to leads", () => addForm({company: p.name, city: p.city, phone: p.phone, email: p.email, sector: sectorOf[p.kind], source: "Places list (OpenStreetMap)"})); b.className = "lead"; acts.append(b) }
     if (dial(p.phone)) go("Call", "tel:+" + dial(p.phone)); if (p.site) go("Website", p.site);
-    go("Find contact", "https://www.linkedin.com/search/results/people/?" + new URLSearchParams({keywords: `${p.name} HR ${p.city}`.trim()})); go("Map", `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`);
+    go("Find on LinkedIn", "https://www.linkedin.com/search/results/people/?" + new URLSearchParams({keywords: `${p.name} HR ${p.city}`.trim()})); go("Map", `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`);
     li.append(acts); return li;
   }));
   $("plList").hidden = !rows.length; $("plNone").hidden = !!rows.length; $("plMore").hidden = rows.length <= placesMax; countFilters();
 }
 $("openPlaces").onclick = () => show("places"); $("plBack").onclick = () => show("signals"); $("plMore").onclick = () => { placesMax += 30; drawPlaces() };
 for (const i of ["plQ", "plKind", "plCity", "plHas"]) $(i).oninput = () => { placesMax = 30; drawPlaces() };
+
+// ---- Bringing in a list of companies from a spreadsheet
+const COLUMNS = {company: "company|company name|organisation|organization|account|client|customer", name: "name|contact|contact name|contact person|person", role: "role|job title|designation|title|position", phone: "phone|mobile|whatsapp|phone number|mobile number|contact number", email: "email|e mail|email id|email address|mail",
+  linkedin: "linkedin|linkedin url|linkedin address", city: "city|location|place|town", sector: "type|sector", value: "value|order value|deal value", source: "source|how you found them", note: "note|notes|remarks|comments", owner: "owner|sales person"};
+/** Read CSV text, with quotes and either commas, semicolons or tabs. */
+function readCsv(text) {
+  text = text.replace(/^\ufeff/, ""); const first = text.split("\n")[0], cut = [",", ";", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0], rows = [[""]]; let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], row = rows.at(-1);
+    if (quoted) { if (c !== '"') row[row.length - 1] += c; else if (text[i + 1] === '"') { row[row.length - 1] += c; i++ } else quoted = false }
+    else if (c === '"' && !row.at(-1)) quoted = true; else if (c === cut) row.push(""); else if (c === "\n") rows.push([""]); else if (c !== "\r") row[row.length - 1] += c;
+  }
+  return rows.map(r => r.map(x => x.trim())).filter(r => r.some(Boolean));
+}
+function importForm() {
+  const card = el("form", "card", ""), [fileBox, file] = field("Spreadsheet file (CSV)", "input", "", () => {}), said = el("p", "", ""), go = el("button", "main", "Import"), acts = el("div", "acts", ""); let ready = [];
+  file.type = "file"; file.accept = ".csv,text/csv"; go.disabled = true; said.setAttribute("role", "status"); acts.append(go, button("Cancel", () => $("addBox").replaceChildren()));
+  card.append(el("h2", "", "Import a list"), el("p", "soft", "In Excel choose Save as, CSV. In Google Sheets choose File, Download, CSV. The first row must hold headings. Only Company is needed. Contact name, Job title, Phone, Email, City, Order value, Notes, Source and Owner are read too. Nothing already in the app is replaced."), fileBox, said, acts);
+  file.onchange = async () => {
+    ready = []; go.disabled = true; const f = file.files[0]; if (!f) return; if (/\.xlsx?$/i.test(f.name)) { said.textContent = "That is an Excel file. Save it as CSV first, then choose it here."; return } if (f.size > 3e6) { said.textContent = "That file is too large. Split it into parts of about 5,000 rows."; return }
+    const [head = [], ...rows] = readCsv(await f.text()), at = {}; head.forEach((h, i) => { const k = Object.keys(COLUMNS).find(k => COLUMNS[k].split("|").includes(h.toLowerCase().replace(/[^a-z]+/g, " ").trim())); if (k && !(k in at)) at[k] = i });
+    if (at.company === undefined) { said.textContent = "No column called Company was found in the first row."; return }
+    ready = rows.map(r => Object.fromEntries(Object.entries(at).map(([k, i]) => [k, (r[i] || "").replace(/^'(?=[+=@-])/, "")]))).filter(r => r.company).map(r => ({...r, value: amount(r.value || "") || 0, linkedin: /^https:/.test(r.linkedin || "") ? r.linkedin : "", source: r.source || "Imported list"}));
+    said.textContent = ready.length ? `${many(ready.length, "company", "companies")} found. Columns read: ${Object.keys(at).map(k => head[at[k]]).join(", ")}.` : "No companies were found in that file."; go.disabled = !ready.length;
+  };
+  card.onsubmit = async e => {
+    e.preventDefault(); go.disabled = file.disabled = true; let added = 0, existed = 0, done = 0; const problems = [];
+    try {
+      for (; done < ready.length; done += 100) { said.textContent = `Importing… ${done} of ${ready.length}`; const a = await api("/lead/import", {rows: ready.slice(done, done + 100), by: me}); added += a.added; existed += a.existed; problems.push(...a.problems) }
+      await load(); $("addBox").replaceChildren(); draw(); drawReport(); tellAll(`${added} added, ${existed} were already there.` + (problems.length ? ` ${problems.length} could not be added. The first: ${problems[0]}` : ""));
+    } catch (x) { said.textContent = `Stopped after ${added + existed} of ${ready.length}. ${x.status ? x.message : "The server could not be reached."} Press Import to try again. Nothing is added twice.`; go.disabled = file.disabled = false }
+  };
+  $("addBox").replaceChildren(card); file.focus();
+}
