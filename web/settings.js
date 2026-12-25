@@ -50,6 +50,11 @@ function drawPanel() {
   part(`Signed-in devices (${s.sessions.length})`, listOf(s.sessions.map(d => [device(d.agent) + (d.here ? " (this one)" : ""), [`Last used ${ago(d.seen)}. Signed in ${ago(d.made)}.`], d.here ? [] : [button("Sign out", () => act("/signout", {id: d.id}, "That device is signed out."))]]), ""));
   if (s.sessions.length > 1) { const p = el("div", "acts", ""); p.append(button("Sign out all other devices", sure("Sign out every device except this one?", () => act("/signout", {}, "All other devices are signed out.")))); out.push(p) }
 
+  // What the AI helper knows
+  const abForm = el("form", "grid", ""), [abBox, ab] = field("What you sell, to whom, and what makes you different. Leave prices out if staff should not send them.", "textarea", s.about, () => {}); ab.maxLength = 2000; abBox.classList.add("wide"); abForm.append(abBox, el("button", "main", "Save"));
+  abForm.onsubmit = e => { e.preventDefault(); act("/about", {about: ab.value}, "Saved. New messages will use it.") };
+  part("AI helper", el("p", "soft", "The AI reads this when it writes messages and answers questions. It is kept on your server and never shown publicly. Phone numbers, emails and notes are not given to the AI."), abForm);
+
   // GiftFlow
   const gfForm = el("form", "bar", ""), [gfBox, gf] = field("Lead address from GiftFlow", "input", "", () => {}); gf.type = "url"; gf.required = true; gf.autocomplete = "off"; gfForm.append(gfBox, el("button", "main", "Connect"));
   gfForm.onsubmit = e => { e.preventDefault(); act("/giftflow", {url: gf.value}, "GiftFlow is connected. Open a company under Buying signals to send it.").then(async ok => { if (ok) { await load().catch(() => {}); draw(); drawReport(); drawEvents() } }) };

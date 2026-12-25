@@ -134,3 +134,21 @@ test("a company goes to GiftFlow once, with a phone number, and problems are sho
   assert.equal(calls[0].url, "https://crm.example/in/leads/SECRET/buying-signals"); assert.equal(calls[0].body.phone, "919876543210"); assert.equal(calls[0].body.name, "Ravi");
   assert.equal((await send()).status, 409); assert.ok((await call("/data", null, {cookie})).body.giftflow["lead|" + id]);
 });
+
+test("the AI helper gets facts but no contact details, and says when it cannot help", async () => {
+  await ingest([lead("Acme", {sector: "Real estate", ask: "marketing head", sheet: {status: "New", phone: "98111", email: "a@b.in", notes: "secret"}})]);
+  const cookie = await signIn(), id = (await call("/data", null, {cookie})).body.rows[0].id, write = b => call("/write", {id, kind: "email", language: "Tamil", ...b}, {cookie});
+  assert.equal((await write()).status, 503); const asked = []; let tries = 0;
+  store.env.AI = {run: async (m, o) => { if (!tries++) throw Error("busy"); asked.push(JSON.stringify(o)); return {choices: [{message: {content: "**Hello** [name]"}}]} }};
+  assert.equal((await write()).body.text, "Hello [name]"); assert.match(asked[0], /Acme/); assert.doesNotMatch(asked[0], /98111|a@b\.in|secret/);
+  assert.equal((await write({kind: "constructor"})).status, 400); assert.equal((await write({id: "x"})).status, 404);
+  assert.equal((await call("/ask", {question: "Which real estate companies?"}, {cookie})).status, 200); assert.match(asked[1], /Real estate: 1, 0, 0, 0/); assert.doesNotMatch(asked[1], /98111|secret/);
+  store.env.AI.run = async () => { throw Error("4006: you have used up your daily free allocation of 10,000 neurons") }; assert.match((await write()).body.error, /allowance/);
+});
+
+test("news about a company adds up over time, and reach is counted by type and place", async () => {
+  await ingest([lead("Acme", {sector: "Technology"})]); clock += 5 * HOUR; await ingest([lead("Acme", {sector: "Technology", signals: ["Funding"]}), lead("Beta", {sector: "Technology"})]);
+  const cookie = await signIn(); let d = (await call("/data", null, {cookie})).body; const acme = d.rows.find(r => r.company === "Acme");
+  assert.deepEqual(acme.history.map(h => h.signal).sort(), ["Funding", "New office"]); await call("/status", {id: acme.id, status: "Won"}, {cookie}); d = (await call("/data", null, {cookie})).body;
+  assert.deepEqual(d.market, [{sector: "Technology", place: "Chennai", found: 2, contacted: 1, talking: 0, won: 1}]);
+});

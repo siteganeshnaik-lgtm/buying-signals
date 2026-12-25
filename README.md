@@ -1,6 +1,6 @@
 # Buying signals
 
-Finds companies in South India that are hiring, opening offices or factories, merging, raising money, appointing HR leaders, winning workplace awards or marking milestones. It scores them and shows them in a password-protected web app. GitHub gathers the signals once an hour, and Cloudflare runs the app.
+Finds organisations in South India that are likely to buy soon: hiring, new offices, factories, hospitals, schools, colleges, hotels and showrooms, real estate, product and medical device launches, big orders, mergers, funding, new HR leaders, workplace awards and milestones. It scores them and shows them in a password-protected web app. GitHub gathers the signals once an hour, and Cloudflare runs the app.
 
 ## How it fits together
 - `signals.py` gathers and scores the signals. `publish.py` sends them to the app's server.
@@ -26,8 +26,13 @@ Settings creates keys and connections, and shows examples.
 
 **GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Send to GiftFlow" button, which asks for a name and phone number because GiftFlow needs them. Nothing is sent by itself.
 
+## Today, ranking and the AI helper
+- **Today** (`web/today.js`) lists whom to contact now, gifting dates with the day to start, how far the team has come with each type of organisation, and the biggest gaps. Festival dates are typed in up to New Year 2028, so extend `DATES` during 2027.
+- **Ranking** starts from the signal's score. It adds points for earlier news, a known contact, and what the team's own results show after five tries. "Why this rank" lists the points.
+- **AI helper:** writes messages and answers questions with Cloudflare's own AI models on the free daily allowance. It gets company facts, never phone numbers, emails or notes. The description of the business is typed in Settings and is not in this repository.
+
 ## Change what it tracks
-Edit `config.toml`: the searches, the places, the words that describe a good match, and the company job boards.
+Edit `config.toml`: the searches, the types of organisation, the places, the words that describe a good match, and the company job boards.
 
 Each signal can look back a different number of days, because a new HR leader stays relevant longer than a funding round. "Not open yet" means the headline says a place is planned or leased, so there may still be time before it opens.
 

@@ -19,7 +19,7 @@ ATOM = "{http://www.w3.org/2005/Atom}"
 VERBS = (r"raises?|raised|secures?|secured|bags|closes|opens|expands|enters|launches|"
          r"appoints|names|plans|to hire|to open|to expand|hires|gets|receives|announces|sets up|to set up|acquires|inaugurates|"
          r"to add|to recruit|will hire|celebrates|completes|marks|ramps up|doubles|leases|takes up|picks up|elevates|ropes in|"
-         r"merges|to merge|to acquire|wins|earns|recogni[sz]ed|certified|is now|is (?:a )?great place|named|commissions|begins work|to invest|picks")
+         r"inaugurated|unveils|introduces|forays|signs|to launch|to build|to develop|to start|rolls out|hands over|debuts|adds|sells|launched|merges|to merge|to acquire|wins|earns|recogni[sz]ed|certified|is now|is (?:a )?great place|named|commissions|begins work|to invest|picks")
 
 
 def get(url):
@@ -90,7 +90,7 @@ def company(title):
     m = re.match(rf"(?i)(?:\{{.*?\}}\s*)?(.{{2,60}}?)\s+(?:{VERBS})\b", title)
     if not m:
         return ""
-    name = m[1].split(": ")[-1]
+    name = re.sub(r"\b(University|Institute|College|Academy|Bank) of (?=[A-Z])", "\\1\x01of\x01", m[1].split(": ")[-1])  # keeps the name in one piece
     first, comma, rest = name.partition(", ")
     # 'Acme, a Pune start-up, raises' starts with the name; 'After 18 months, Acme raises' ends with it.
     name = name.split(", ")[-1] if comma and re.match(r"(?i)(after|in|with|as|from|at)\b", first) else first
@@ -99,6 +99,11 @@ def company(title):
     # In 'Jaipur healthtech Zoomedo' the name follows the lowercase word; in 'MCIA looking' it comes before.
     runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
     name = runs[-1].strip(" ,:'\"") if runs else ""
+    name = name.replace("\x01", " ")
+    # Not buyers: people who cut ribbons, sums of money, and words too general to be a name.
+    if re.match(r"(?i)(cm|pm|mp|dy|deputy|chief|mayor|governor|collector|president|actor|minister|union)\b|([\d₹]|rs\.?\s|inr\s|usd\s)|(new |private |the |city |us |uk |india )?"
+                r"(hospital|hospitals|school|schools|college|university|hotel|hotels|developer|developers|builder|company|firm|bank|startup|group|realty)$", name):
+        return ""
     if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|india[’']s|indian|govt|guv)$|this\s|.*-based$", name):
         return ""
     return name
@@ -118,6 +123,27 @@ def people(title):
     found = re.findall(r"(?i)(?<![\w$₹.])(\d[\d,]*)\+?(?=\s+(?:[\w-]+\s+){0,2}(?:employees|engineers|people|professionals|"
                        r"freshers|jobs|staff|roles|graduates|techies)\b)", title)
     return max((int(n.replace(",", "")) for n in found), default=0)
+
+
+def size(title):
+    """How big it is, when the headline says so: '300 beds', '625 rooms', '₹650 crore'."""
+    found = []
+    for words, name in ((r"beds?|bedded", "beds"), (r"rooms?|keys?", "rooms"), (r"homes|apartments|flats|villas|units", "homes"), (r"students|seats", "students")):
+        if m := re.search(rf"(?i)(?<![\d,.])(\d[\d,]*)[\s-]+(?:luxury |premium |new |residential )?(?:{words})\b", title):
+            found.append(f"{m[1]} {name}")
+    if m := re.search(r"(?i)(?:₹|\brs\.?|\binr)\s?(\d[\d,.]*)[\s-]?(?:crore|cr)\b", title):
+        found.append(f"₹{m[1].rstrip('.')} crore")
+    return ", ".join(found)
+
+
+def sector(row, cfg):
+    """The kind of organisation, or "Other companies"."""
+    kinds = cfg.get("sector", [])
+    named = lambda text: next((k["name"] for k in kinds if any(has(w, text) for w in k["words"])), None)
+    by_signal = next((k["name"] for k in kinds if set(k["signals"]) & set(row["signals"])), None)
+    if found := named(row["company"]) or by_signal or (row["signals"] != ["Hiring"] and named(row["title"])):
+        return found
+    return "Other companies"
 
 
 def places(text, market):
@@ -142,6 +168,8 @@ def score(item, signal, cfg, now):
         return None
     m = cfg["market"]
     near = [w for w in m["inside"] if has(w, body)]
+    if signal.get("need_place") and not near:
+        return None
     if not near and any(has(w, body) for w in m["outside"]):
         return None
     fit = [w for w in s["fit_words"] if has(w, body)]
@@ -241,16 +269,19 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
         except ERRORS as e:
             return None, f"{b['company']} job board: {e}"
 
-    for signal in cfg["signal"]:
-        for source, parse, url in requests_for(signal, cfg["market"]):
-            try:
-                items = list(parse(fetch(url)))
-                ok += 1
-            except ERRORS as e:
-                errors.append(f"{source} ({signal['name']}): {e}")
-                continue
-            finally:
-                time.sleep(pause)
+    def read(job):
+        signal, (source, parse, url) = job
+        try:
+            return signal, list(parse(fetch(url))), None
+        except ERRORS as e:
+            return signal, [], f"{source} ({signal['name']}): {e}"
+        finally:
+            time.sleep(pause)
+
+    with ThreadPoolExecutor(3) as pool:
+        for signal, items, error in pool.map(read, [(s, r) for s in cfg["signal"] for r in requests_for(s, cfg["market"])]):
+            ok += error is None
+            errors += [error] if error else []
             for i in items:
                 result = score(i, signal, cfg, now)
                 if result and i["url"].startswith("https://"):
@@ -299,12 +330,16 @@ def by_company(rows, cfg):
             out.append(r | {"signals": [r["signal"]], "early": r.get("early", False),
                             "places": r.get("places") or places(r["title"] + " " + r["why"], cfg["market"])})
     s = cfg["score"]
+    roles = {x["name"]: x.get("contact_role") for x in cfg["signal"]}
     for r in out:
+        r["size"], r["sector"] = size(r["title"]), sector(r, cfg)
+        role = roles.get(r["signals"][0]) or s["contact_role"]
+        r["ask"] = role.replace(" OR ", " or ")
         if r.pop("people", 0) >= s["many"]:
             r["signals"] = [f"Hiring {s['many']}+" if x == "Hiring" else x for x in r["signals"]]
         r["priority"] = "A" if r["score"] >= s["hot"] else "B" if r["score"] >= s["warm"] else "C"
         r["find_contact"] = r["company"] and "https://www.linkedin.com/search/results/people/?" + urllib.parse.urlencode(
-            {"keywords": f"{r['company']} {s['contact_role']}"})
+            {"keywords": f"{r['company']} {role}"})
     return sorted(out, key=lambda r: (r["score"], r["date"]), reverse=True)
 
 

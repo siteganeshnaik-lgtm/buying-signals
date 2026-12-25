@@ -8,6 +8,7 @@
   "assets": { "directory": "./web", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+  "ai": { "binding": "AI" },   // Cloudflare's own AI models, within the free daily allowance
   "workers_dev": true,
   "preview_urls": false
 }

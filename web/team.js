@@ -45,12 +45,12 @@ async function sync() {
     if (!pipeline) fresh = true;
     pipeline = answer.team.pipeline || null;
     keep(); syncState = "Shared with everyone who signs in to this app.";
-    if (fresh && !typing()) { drawEvents(); drawReport() }
+    if (fresh && !typing()) { if (!document.querySelector("#list form, #tdList form")) draw(); drawEvents(); drawReport() }
   } catch { syncState = "Not shared yet. The app will try again by itself." }
   syncing = false; showSync();
   if (unsent.size && syncState.startsWith("Shared")) { clearTimeout(timer); timer = setTimeout(sync, 1500) }
 }
-const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut, #list form");
+const typing = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && !!document.activeElement.closest("#evList, #rpOut, #list form, #tdList form");
 function showSync() { $("rpSync").textContent = syncState || "Getting the team's notes…" }
 
 // What the team's own choices and results say about a type of event or a city.

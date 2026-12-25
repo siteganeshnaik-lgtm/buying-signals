@@ -11,11 +11,12 @@ region = "South India"
 inside = ["Bengaluru", "Bangalore", "Karnataka", "Mysuru", "Mysore", "Mangaluru", "Hubballi", "Chennai", "Tamil Nadu",
           "Coimbatore", "Hosur", "Madurai", "Tiruchirappalli", "Trichy", "Hyderabad", "Telangana", "Andhra",
           "Andhra Pradesh", "Visakhapatnam", "Vizag", "Vijayawada", "Kerala", "Kochi", "Thiruvananthapuram", "Trivandrum",
-          "Kozhikode", "Puducherry", "South India"]
+          "Kozhikode", "Puducherry", "Vellore", "Salem", "Tiruppur", "Erode", "Tirupati", "Warangal", "Guntur", "Nellore", "Thrissur",
+          "Kollam", "Kannur", "Belagavi", "Hubli", "Davanagere", "Thanjavur", "Tirunelveli", "South India"]
 # Other spellings, shown under one name.
-same = { Bangalore = "Bengaluru", Mysore = "Mysuru", Trichy = "Tiruchirappalli", Vizag = "Visakhapatnam", Trivandrum = "Thiruvananthapuram", Andhra = "Andhra Pradesh" }
+same = { Bangalore = "Bengaluru", Mysore = "Mysuru", Trichy = "Tiruchirappalli", Vizag = "Visakhapatnam", Trivandrum = "Thiruvananthapuram", Andhra = "Andhra Pradesh", Hubli = "Hubballi" }
 # Headlines naming one of these, and none of the places above, are dropped.
-outside = ["Mumbai", "Navi Mumbai", "Pune", "Nagpur", "Maharashtra", "Delhi", "Noida", "Gurugram", "Gurgaon", "Haryana",
+outside = ["Mumbai", "Navi Mumbai", "Thane", "Pune", "Nagpur", "Maharashtra", "Delhi", "Noida", "Gurugram", "Gurgaon", "Haryana",
            "Jaipur", "Rajasthan", "Ahmedabad", "Gujarat", "Surat", "Kolkata", "Lucknow", "Uttar Pradesh", "Indore", "Bhopal",
            "Madhya Pradesh", "Punjab", "Chandigarh", "Bihar", "Odisha", "Assam", "Karachi", "Pakistan", "Nepal", "Bangladesh",
            "Texas", "US facility", "Berlin", "Abu Dhabi", "Dubai", "Mexico", "Thailand", "Ohio"]
@@ -114,6 +115,160 @@ news = ['("great place to work" OR "best workplaces" OR "best places to work") (
 must = ["great place to work", "best workplaces", "best places to work", "best companies to work for", "employer of the year",
         "best employer", "HR excellence", "HR excellence awards", "workplace award"]
 need_company = true
+
+# Other buyers: hospitals, schools, colleges, real estate, launches and more.
+[[signal]]
+name = "New hospital"
+contact_role = "hospital administrator OR HR head"
+weight = 62
+days = 60
+early = ["to open", "to set up", "to launch", "to build", "to invest", "plans", "to come up"]
+news = ['(opens OR launches OR inaugurates OR "to open" OR "to set up") (hospital OR "multispeciality hospital" OR "super speciality hospital")',
+        '("new hospital" OR "bed hospital" OR "bedded hospital" OR "new clinic" OR "diagnostic centre") (opens OR launched OR expands OR invest OR crore)']
+must = ["opens", "to open", "launches", "launched", "to launch", "inaugurates", "inaugurated", "sets up", "to set up", "expands", "to build", "to invest", "unveils", "plans", "commissions", "adds"]
+also = ["hospital", "hospitals", "clinic", "clinics", "diagnostic centre", "medical centre", "cancer centre", "care centre", "healthcare"]
+drop = ["government hospital", "govt hospital", "district hospital", "ESI hospital", "veterinary", "PHC", "protest", "dies", "death", "booked", "raid", "patients", "stake", "campaign", "camp", "awareness", "robot", "surgery", "programme", "home care", "network", "radiology", "screening", "menopause", "treatment for"]
+need_company = true
+need_place = true       # the headline must name a place in the region
+
+[[signal]]
+name = "New school"
+contact_role = "principal OR school administrator"
+weight = 60
+days = 60
+early = ["to open", "to set up", "to launch", "plans", "to start"]
+news = ['(opens OR launches OR inaugurates OR "to open" OR "sets up") ("international school" OR "public school" OR "new school" OR preschool OR "school campus")',
+        '("new campus" OR "new school" OR "global school") (school OR schools) (opens OR launched OR expands OR inaugurated)']
+must = ["opens", "to open", "launches", "launched", "to launch", "inaugurates", "inaugurated", "sets up", "to set up", "expands", "unveils", "to start", "plans"]
+also = ["school", "schools", "preschool", "preschools", "academy"]
+drop = ["government school", "govt school", "corporation school", "driving school", "business school", "medical school", "students protest", "smart class", "buildings", "health centre", "library", "scholarship", "admissions", "reopen", "old school", "football", "cricket", "lab"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "New college"
+contact_role = "registrar OR HR head"
+weight = 60
+days = 60
+early = ["to open", "to set up", "to launch", "plans", "to start"]
+news = ['(opens OR launches OR inaugurates OR "to open" OR "sets up" OR "to set up") (university OR college OR "business school" OR institute) (campus OR "new campus")',
+        '("medical college" OR "engineering college" OR "private university" OR "foreign university") (new OR opens OR "to open" OR inaugurated)']
+must = ["opens", "to open", "launches", "launched", "to launch", "inaugurates", "inaugurated", "sets up", "to set up", "expands", "unveils", "to start"]
+also = ["university", "college", "colleges", "business school", "institute", "campus"]
+drop = ["Master of", "emergency", "lab", "convocation", "government college", "govt college", "protest", "ragging", "suicide", "course", "courses", "programme", "hostel", "admissions", "counselling", "NEET", "fee", "fees"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "Medical device launch"
+contact_role = "marketing head"
+weight = 58
+days = 45
+news = ['(launches OR unveils OR introduces) ("medical device" OR "diagnostic device" OR "ultrasound" OR "MRI" OR "surgical robot" OR "patient monitor" OR "medtech")',
+        '("medical devices" OR medtech OR "medical equipment") (launches OR expands OR facility OR raises OR "sets up")']
+must = ["launches", "launched", "unveils", "introduces", "opens", "expands", "sets up", "to set up", "inaugurates", "raises"]
+also = ["medical device", "medical devices", "medtech", "diagnostic device", "medical equipment", "ultrasound", "MRI", "surgical robot", "robotic surgery system", "patient monitor", "stent", "implant", "implants", "scanner"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "Product launch"
+contact_role = "marketing head"
+weight = 48
+days = 21
+news = ['(launches OR unveils) ("new product" OR "new range" OR device OR smartphone OR scooter OR "electric vehicle" OR appliance OR brand) company',
+        '("launches new" OR "unveils new") (Bengaluru OR Chennai OR Hyderabad OR Kochi OR Coimbatore) (company OR startup OR brand)']
+must = ["launches", "unveils", "introduces", "rolls out"]
+also = ["product", "products", "device", "smartphone", "scooter", "motorcycle", "bike", "EV", "electric vehicle", "appliance", "appliances", "range", "wearable", "smartwatch", "drone", "machine", "SUV", "brand"]
+drop = ["price in India", "priced at", "specs", "specifications", "ISRO", "scheme", "campaign", "sale", "app", "policy", "missile", "satellite"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "Real estate launch"
+contact_role = "marketing head OR CRM head"
+weight = 62
+days = 45
+early = ["to launch", "to develop", "plans", "to build", "acquires"]
+news = ['(launches OR unveils OR "to launch" OR "to develop") ("residential project" OR "housing project" OR apartments OR villas OR township OR "luxury project" OR "plotted development")',
+        '(realty OR developers OR builders OR estates OR properties) (launches OR "new project" OR "to develop" OR "sells" OR "completes" OR "hands over") (project OR homes OR crore)']
+must = ["launches", "launched", "to launch", "unveils", "to develop", "to build", "completes", "hands over", "forays", "enters", "announces", "plans", "sells", "signs"]
+also = ["residential", "housing", "apartments", "villas", "township", "plotted", "homes", "real estate", "realty", "commercial project", "luxury project", "project", "tower", "towers"]
+drop = ["metro", "scam", "RERA", "check location", "loan", "home loan", "flood", "road", "bridge", "solar", "power project", "irrigation", "PMAY", "slum", "ED", "refund", "smart city", "robot", "actor", "actress"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "New hotel"
+contact_role = "general manager OR HR head"
+weight = 58
+days = 60
+early = ["to open", "to launch", "signs", "to set up", "plans"]
+news = ['(opens OR launches OR signs OR "to open") (hotel OR resort OR "convention centre")']
+must = ["opens", "to open", "launches", "launched", "signs", "inaugurates", "expands", "unveils", "debuts", "adds"]
+also = ["hotel", "hotels", "resort", "resorts", "convention centre"]
+drop = ["online distribution", "restaurant", "menu", "festival", "raid", "fire", "food", "shares"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "New showroom"
+contact_role = "marketing head"
+weight = 50
+days = 30
+early = ["to open", "to launch", "plans"]
+news = ['(opens OR launches OR inaugurates) (showroom OR "flagship store" OR "experience centre" OR "new store" OR "new branch")']
+must = ["opens", "to open", "launches", "inaugurates", "unveils", "expands"]
+also = ["showroom", "showrooms", "store", "stores", "flagship", "experience centre", "branch", "branches", "outlet", "dealership"]
+drop = ["temporary", "fire", "theft", "ration", "discount", "dark store", "app store"]
+need_company = true
+need_place = true
+
+[[signal]]
+name = "Big order win"
+contact_role = "HR head"
+weight = 46
+days = 30
+news = ['(bags OR wins OR secures) (order OR contract) crore company']
+must = ["bags", "wins", "secures", "receives", "gets"]
+also = ["order", "orders", "contract", "contracts"]
+drop = ["court", "toll", "restraining", "stay order", "GST order", "tax order", "medal", "gold", "match", "bail"]
+need_company = true
+need_place = true
+
+# What kind of organisation it is. Words in the name decide first, then the signal, then words in the headline.
+[[sector]]
+name = "Hospitals and health"
+signals = ["New hospital", "Medical device launch"]
+words = ["hospital", "hospitals", "healthcare", "health", "clinic", "medical", "medtech", "pharma", "diagnostics", "biotech", "life sciences"]
+[[sector]]
+name = "Schools and colleges"
+signals = ["New school", "New college"]
+words = ["school", "schools", "college", "university", "academy", "institute", "education", "learning", "edtech"]
+[[sector]]
+name = "Real estate"
+signals = ["Real estate launch"]
+words = ["realty", "estates", "developers", "builders", "properties", "constructions", "housing", "real estate"]
+[[sector]]
+name = "Hotels and travel"
+signals = ["New hotel"]
+words = ["hotel", "hotels", "resort", "resorts", "hospitality", "airlines"]
+[[sector]]
+name = "Factories and engineering"
+signals = ["New factory"]
+words = ["motors", "motor", "motorcycles", "industries", "engineering", "steel", "aerospace", "electronics", "semiconductor", "cement", "manufacturing", "textiles", "power", "energy"]
+[[sector]]
+name = "Banks and finance"
+signals = []
+words = ["bank", "finance", "insurance", "capital", "fintech", "payments", "securities", "wealth"]
+[[sector]]
+name = "Shops and consumer brands"
+signals = ["New showroom", "Product launch"]
+words = ["foods", "retail", "jewellers", "jewellery", "fashion", "brands", "furniture"]
+[[sector]]
+name = "Technology"
+signals = []
+words = ["technologies", "technology", "tech", "software", "systems", "digital", "data", "labs", "AI", "infotech", "cloud", "GCC", "global capability centre", "solutions", "startup"]
 
 # Openings on companies' own public job boards.
 # To add one, open its careers page: the link shows the service and the board name,

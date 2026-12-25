@@ -34,12 +34,14 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
 .person{border-top:1px solid var(--line);padding:.6rem 0;color:var(--ink)}#rpOut .person{border:0;padding:0}.acts{display:flex;flex-wrap:wrap;gap:.4rem .9rem;align-items:center;margin-top:.35rem}.acts a{padding:.6rem 0}
 .cats{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0 0}.cats button{padding:.35rem .8rem;border-radius:99px;min-height:40px}.cats span{color:var(--soft);font-variant-numeric:tabular-nums}
 .cats [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}.cats [aria-pressed=true] span{color:inherit}
-#signals .bar{margin:.75rem 0}#signals li{grid-template-columns:minmax(0,1fr) auto;align-items:start}#signals .soft a,.foot button{color:var(--soft)}
+h3{font-size:1rem;margin:1.25rem 0 .5rem}#today li:not(#tdList li){grid-template-columns:minmax(0,1fr) auto}#askForm{align-items:end;margin:1rem 0 .5rem}#askForm .field{flex:1 1 14rem}#askForm input{flex:none}
+.answer{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:var(--card)}th,td{padding:.55rem .75rem;border:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left}th{font-weight:600;font-size:.9rem}
+#signals .bar{margin:.75rem 0}#tdList li,#signals li{grid-template-columns:minmax(0,1fr) auto;align-items:start}#signals .soft a,#tdList .soft a,.foot button{color:var(--soft)}
 .pill{display:inline-block;font-size:.8rem;font-weight:500;border:1px solid var(--line);border-radius:99px;padding:.05rem .55rem;margin-left:.4rem;color:var(--soft);white-space:nowrap}.pill.key{color:var(--accent);border-color:currentColor}
 .offer{display:flex;gap:.75rem;align-items:start;justify-content:space-between;background:var(--bg);border-radius:8px;padding:.75rem;margin:.4rem 0}.offer p{margin:0}
 .note{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin:.75rem 0;padding:.4rem .4rem .4rem .9rem;border:1px solid var(--accent);border-radius:8px;min-height:44px}
 .foot{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;align-items:center;margin-top:1rem}.foot button{border:0;background:none;padding:0;text-decoration:underline}#more{display:block;margin:1rem auto 0}
-@media(max-width:36rem){.cats{flex-wrap:nowrap;overflow-x:auto;margin-inline:-1rem;padding:2px 1rem .4rem}.cats button{flex:none}#signals li{grid-template-columns:minmax(0,1fr)}#signals li>select{grid-column:1;justify-self:start}#signals .bar select{flex:1 1 8rem;min-width:0}#signals .bar input{flex-basis:100%}.offer{flex-direction:column}}
+@media(max-width:36rem){.cats{flex-wrap:nowrap;overflow-x:auto;margin-inline:-1rem;padding:2px 1rem .4rem}.cats button{flex:none}#signals li,#today li,#today li:not(#tdList li){grid-template-columns:minmax(0,1fr)}#signals li>select,#tdList li>select{grid-column:1;justify-self:start}#signals .bar select{flex:1 1 8rem;min-width:0}#signals .bar input{flex-basis:100%}.offer{flex-direction:column}}
 #settings{overflow-wrap:anywhere}#settings h2{margin-top:2rem}#settings form.bar{align-items:end;margin:.75rem 0}#settings form.bar .field{flex:1 1 14rem}#settings form.bar input{flex:none}
 #settings li{grid-template-columns:minmax(0,1fr) auto}#settings code,#settings pre{font:.85rem/1.5 ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:8px}#settings pre{padding:.75rem;overflow-x:auto;margin:.5rem 0}#settings code{padding:.1rem .35rem}
 .ticks{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem}.ticks label{display:flex;gap:.5rem;align-items:center;min-height:44px}.ticks input{min-height:0;width:1.15rem;height:1.15rem;accent-color:var(--accent)}
@@ -54,13 +56,25 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
   <button class="main">Open</button><p id="err" role="alert"></p></form>
 </section>
 <section id="app" hidden>
-  <div class="tabs"><button id="tabSignals" aria-pressed="true">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button><button id="tabReport" aria-pressed="false">Report</button><button id="tabSettings" aria-pressed="false">Settings</button><button id="out">Sign out</button></div>
+  <div class="tabs"><button id="tabToday" aria-pressed="true">Today</button><button id="tabSignals" aria-pressed="false">Buying signals</button><button id="tabEvents" aria-pressed="false">Events</button><button id="tabReport" aria-pressed="false">Report</button><button id="tabSettings" aria-pressed="false">Settings</button><button id="out">Sign out</button></div>
   <p class="note" id="idle" role="alert" hidden><span></span><button>Stay signed in</button></p>
-  <section id="signals">
+  <section id="today" hidden>
+  <h1>Today</h1><p class="soft" id="tdMeta"></p>
+  <form class="bar" id="askForm"><label class="field">Ask about your leads<input id="askQ" maxlength="500" required autocomplete="off" placeholder="Which hospitals in Chennai should I call first?"></label><button class="main">Ask</button></form>
+  <p id="askOut" class="answer" role="status" hidden></p>
+  <div id="tdDue"></div>
+  <h2>Contact these today</h2><p class="soft">The strongest companies nobody has contacted yet, spread over different kinds of buyers.</p><ul id="tdList"></ul><p id="tdNone" hidden>You have contacted every company on the list.</p>
+  <h2>Gifting dates coming up</h2><ul id="tdDates"></ul>
+  <h2>Your reach in South India</h2><p class="soft">Of the companies this app has found. It cannot see your competitors or companies that were never in the news.</p><div id="tdReach" class="scroll"></div>
+  <h3>Biggest gaps</h3><ul id="tdGaps"></ul>
+  </section>
+  <section id="signals" hidden>
   <h1>Buying signals</h1><p class="soft" id="meta"></p>
   <p class="note" id="due" hidden><span></span><button>Show them</button></p>
+  <p class="note" id="focus" hidden><span></span><button>Show all companies</button></p>
   <div class="cats" id="cats" role="group" aria-label="Category"></div>
   <div class="bar"><input id="q" type="search" placeholder="Search company or headline" aria-label="Search">
+  <select id="sector" aria-label="Type of organisation"><option value="">All types</option></select>
   <select id="place" aria-label="Place"><option value="">All places</option></select>
   <select id="st" aria-label="Status"><option value="open">To review</option><option value="due">Follow-up due</option><option value="active">In progress</option><option value="closed">Won or lost</option><option value="Skipped">Skipped</option><option value="">Every status</option></select>
   <select id="sort" aria-label="Order"><option value="best">Strongest first</option><option value="new">Newest first</option></select></div>
@@ -100,5 +114,6 @@ textarea{font:inherit;background:var(--card);border:1px solid var(--line);border
 <script src="move.js"></script>
 <script src="app.js"></script>
 <script src="team.js"></script>
+<script src="today.js"></script>
 <script src="settings.js"></script>
 </html>

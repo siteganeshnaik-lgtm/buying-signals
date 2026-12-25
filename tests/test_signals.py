@@ -76,6 +76,23 @@ class T(unittest.TestCase):
         self.assertTrue(points("Acme earns Great Place To Work® Certification in Chennai", "Award win"))
         self.assertIsNone(points("Acme raises $1M in Chennai", "Funding", 30))
 
+    def test_other_buyers(self):
+        signal = {x["name"]: x for x in CFG["signal"]}
+        points = lambda title, name: s.score({"title": title, "text": "", "date": NOW - timedelta(days=1)}, signal[name], CFG, NOW)
+        for title, name in {"Acme to open 300-bed hospital in Hyderabad": "New hospital", "Acme Learning opens international school in Kochi": "New school",
+                            "University of Acme opens campus in Chennai": "New college", "Acme launches villas project in Bengaluru": "Real estate launch",
+                            "Acme unveils patient monitor in Chennai": "Medical device launch", "Acme signs 90-key hotel in Vellore": "New hotel"}.items():
+            self.assertTrue(points(title, name), title)
+        for title, name in {"CM Inaugurates hospital in Chennai": "New hospital", "Acme to open 300-bed hospital": "New hospital",
+                            "Acme opens government school in Kochi": "New school", "Acme launches villas project in Mumbai": "Real estate launch"}.items():
+            self.assertIsNone(points(title, name), title)
+        self.assertEqual(s.company("University of Western Australia opens campus in Chennai"), "University of Western Australia")
+        self.assertEqual(s.size("Acme to open ₹500-crore, 300-bed hospital"), "300 beds, ₹500 crore")
+        self.assertEqual(s.size("Acme launches 59 luxury homes"), "59 homes")
+        kind = lambda **r: s.sector({"company": "Acme", "title": "", "signals": ["Hiring"]} | r, CFG)
+        self.assertEqual([kind(signals=["New school"]), kind(company="Apollo Hospitals"), kind(title="Data role"), kind()],
+                         ["Schools and colleges", "Hospitals and health", "Other companies", "Other companies"])
+
     def test_many(self):
         row = {"company": "Acme", "signal": "Hiring", "score": 80, "title": "", "why": "", "date": NOW.isoformat()}
         out = s.by_company([row | {"people": 300}, row | {"company": "Bolt", "people": 40}], CFG)

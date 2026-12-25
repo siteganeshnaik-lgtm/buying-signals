@@ -47,6 +47,11 @@ def main():
         key = json.loads(SECRETS.read_text())["INGEST_KEY"]
         answer = send(PAYLOAD.read_bytes(), key)
         print("App updated:", answer.get("skipped") or f"{answer.get('companies')} companies, {answer.get('added')} new")
+        if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
+            try:
+                print("AI helper works:", post(b'{"check_ai": true}', key).get("letters"), "letters written")
+            except (OSError, ValueError) as e:
+                print(f"::warning::The AI helper did not answer: {getattr(e, 'code', type(e).__name__)}")
         if os.environ.get("RESET_ADMIN") == "true":
             send(b'{"reset_admin": true}', key)
             print("The admin password was removed. Choose a new one in the app under Settings.")
