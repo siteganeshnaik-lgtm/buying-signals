@@ -45,7 +45,7 @@ def parse_news(data):
         if source and title.endswith(" - " + source):
             title = title[: -len(source) - 3]
         yield {"title": title, "url": i.findtext("link") or "", "text": "",
-               "date": parsedate_to_datetime(i.findtext("pubDate")), "source": source or "Google News"}
+               "date": parsedate_to_datetime(i.findtext("pubDate")), "source": urllib.parse.urlsplit(source).hostname.removeprefix("www.") if re.match(r"https?://\w", source) else source or "Google News"}
 
 
 def parse_reddit(data):
@@ -87,6 +87,9 @@ def has(word, text):
 
 def company(title):
     """Best guess from a headline such as 'Acme raises $2M'. Blank when unsure."""
+    # 'WeWork leases 3 lakh sq ft to Amgen Technology': the one moving in is the buyer, not the landlord.
+    if tenant := re.search(r"(?i:\bleases\b.*?\b(?:sq\.? ?ft|square feet|office|space)\b.*?\bto) ((?:[A-Z][\w&.'’-]*)(?: (?:[A-Z&][\w&.'’-]*))*)", title):
+        return tenant[1].rstrip(".")
     m = re.match(rf"(?i)(?:\{{.*?\}}\s*)?(.{{2,60}}?)\s+(?:{VERBS})\b", title)
     if not m:
         return ""
@@ -404,9 +407,10 @@ def write_csv(rows, path):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f)
         rows = [{k: v for k, v in r.items() if k != "news"} for r in rows]
-        w.writerow(rows[0] if rows else [])
+        head = list(rows[0]) if rows else []
+        w.writerow(head)
         # A leading ' stops spreadsheets running a stranger's headline as a formula.
-        w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in (", ".join(v) if isinstance(v, list) else v for v in r.values())] for r in rows])
+        w.writerows([["'" + c if isinstance(c, str) and c[:1] in "=+-@" and c else c for c in (", ".join(v) if isinstance(v, list) else v for v in (r.get(k, "") for k in head))] for r in rows])
 
 
 def load_events(path="events.json", now=None):

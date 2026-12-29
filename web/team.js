@@ -168,7 +168,7 @@ function teamReport() {
 }
 function summary() {
   const list = inReport(), going = list.filter(e => evMarks[e.name] === "Going"), pick = going.length ? going : byScore(list).slice(0, 3), met = people();
-  return [`Events update, ${short(today())}`, `${going.length} events marked Going in the next ${$("rpDays").value} days. ${met.length} people met, ${met.filter(p => !p.done && p.next && day(p.next) < today()).length} follow-ups late.`,
+  return [`Events update, ${short(today())}`, `${many(going.length, "event", "events")} marked Going in the next ${$("rpDays").value} days. ${many(met.length, "person", "people")} met, ${many(met.filter(p => !p.done && p.next && day(p.next) < today()).length, "follow-up", "follow-ups")} late.`,
     going.length ? "Going to:" : "Best events coming up:", ...pick.slice(0, 5).map(e => `- ${e.name}, ${e.city}, ${when(e)}${e.official ? "" : " (date to confirm)"}${planOf(e).owner ? ", " + planOf(e).owner : ""}`),
     "Companies to contact first:", ...toContact().slice(0, 5).map(r => `- ${r.company}: ${r.signals.join(", ").toLowerCase()}`)].join("\n");
 }

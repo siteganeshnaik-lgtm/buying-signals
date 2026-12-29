@@ -316,7 +316,8 @@ export class Store extends DurableObject {
   }
   /** Save a lead's status in the Google Sheet. If that fails it stays pending, and the next update tries again. */
   async toSheet(id) {
-    const sheet = this.get("sheet"), [l] = this.all("SELECT * FROM leads WHERE id = ?", id), company = JSON.parse(l.data).company;
+    const sheet = this.get("sheet"), [l] = this.all("SELECT * FROM leads WHERE id = ?", id); if (!l) return null;   // removed meanwhile
+    const company = JSON.parse(l.data).company;
     const full = sheet?.v >= 5, [q] = this.all("SELECT data FROM tosheet WHERE id = ?", id), extra = full && q ? JSON.parse(q.data) : {};
     if (l.live === 2 && !full) { this.sql.exec("UPDATE leads SET pending = 0 WHERE id = ?", id); return null }   // the older script cannot add a row for it
     if (!sheet?.post || !company) return null;
@@ -325,7 +326,9 @@ export class Store extends DurableObject {
       const answer = await r.json();
       if (!answer.ok) return false;
       if (q && full) this.sql.exec("DELETE FROM tosheet WHERE id = ? AND data = ?", id, q.data);   // unless something was added meanwhile
-      this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", this.followOf(id, answer.follow || "") || l.follow, id, l.status);
+      // The date is read again, because it may have been changed or taken away while the sheet was answering.
+      const [now] = this.all("SELECT follow FROM leads WHERE id = ?", id); if (!now) return null;
+      this.sql.exec("UPDATE leads SET pending = 0, follow = ? WHERE id = ? AND status = ?", this.followOf(id, answer.follow || "") || now.follow, id, l.status);
       return true;
     } catch { return false }
   }

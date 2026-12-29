@@ -32,11 +32,20 @@ class T(unittest.TestCase):
             "Table Space has been Certified as a Great Place To Work": "Table Space",
             "Ultraviolette picks Hosur for new factory, plans 5 lakh capacity": "Ultraviolette",
             "Ethika Insurance Broking is Great Place To Work® Certified™": "Ethika Insurance Broking",
+            "WeWork leases 3.14 lakh sq ft office space in Hyderabad to Amgen Technology; eyes ₹464 cr rent": "Amgen Technology",
+            "Gopalan Workspace leases 3 lakh sq ft to Hitachi Energy, Arrow Electronics and five other firms": "Hitachi Energy",
+            "Scaler leases 10.47 lakh sq ft in Wipro campus in Bengaluru for 30 years to set up university": "Scaler",
             "AdOnMo to merge into Tiger Global-backed Mygate": "AdOnMo",
             "Hyderabad-based company gets grant": "", "India’s magnet plant opens in Hyderabad": "",
             "This Farm Startup Raises $4M": "", "Why the market is falling": "", "India to hire 1,000 staff": "",
         }.items():
             self.assertEqual(s.company(title), name, title)
+
+    def test_source_is_a_name(self):
+        item = "<rss><channel><item><title>A signs B - {0}</title><link>https://n.example</link><pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate><source>{0}</source></item></channel></rss>"
+        got = lambda source: next(s.parse_news(item.format(source).encode()))
+        self.assertEqual([got("https://www.safariindia.com/")["source"], got("The Hindu")["source"]], ["safariindia.com", "The Hindu"])
+        self.assertEqual(got("https://www.safariindia.com/")["title"], "A signs B")
 
     def test_same_company(self):
         self.assertTrue(s.same_company("Norton", "Norton Motorcycles"))
@@ -51,6 +60,10 @@ class T(unittest.TestCase):
             s.write_csv(rows, f"{d}/x.csv")
             with open(f"{d}/x.csv", encoding="utf-8-sig") as f:
                 self.assertTrue(any(r["title"].startswith("'=") for r in csv.DictReader(f)))
+            # Rows from different sources keep their values under the right heading.
+            s.write_csv([{"company": "A", "places": ["Chennai"]}, {"places": ["Kochi"], "company": "B"}], f"{d}/y.csv")
+            with open(f"{d}/y.csv", encoding="utf-8-sig") as f:
+                self.assertEqual([(r["company"], r["places"]) for r in csv.DictReader(f)], [("A", "Chennai"), ("B", "Kochi")])
 
     def test_strength(self):
         self.assertEqual(s.people("Acme to hire over 1,200 new employees in 2027"), 1200)
