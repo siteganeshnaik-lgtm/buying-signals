@@ -39,7 +39,10 @@ jobs:
           python publish.py send
       # The old address keeps the last version that worked there, until everyone has moved.
       - run: for f in index.html team.js move.js events.html; do git show 1ddbc6ce67d2:web/$f > site/$f; done
+      # GitHub Pages is sometimes briefly unavailable. The app and the sheet are already updated by now, so that is not a failure.
       - uses: actions/upload-pages-artifact@v3
+        continue-on-error: true
         with: { path: site }
       - id: deploy
         uses: actions/deploy-pages@v4
+        continue-on-error: true
