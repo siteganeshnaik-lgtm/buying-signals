@@ -2,7 +2,8 @@
 // Everything is stored in one Durable Object in the owner's Cloudflare account. The page itself is the static files in web/.
 import { DurableObject } from "cloudflare:workers";
 import { openapi } from "./openapi.js";
-import { rate, estimate, base, pageTitle, usefulLinks, readContacts, readPeople, readStaff, allowed, important } from "./insight.js";
+import { rate, estimate, base, readStaff, important } from "./insight.js";
+import { lookup, LOOKUP } from "./lookup.js";
 import { TYPES, SHARED, EVERY, typeOf, rights } from "./access.js";
 import { results } from "./results.js";
 import * as wa from "./whatsapp.js";
@@ -522,55 +523,18 @@ export class Store extends DurableObject {
   }
 
   // ---- Public contacts from the company's own website. Other sites are never opened, robots.txt is followed, and nothing goes to an AI service.
-  reader() {
-    const rules = new Map(), get = async url => {
-      try {
-        const r = await fetch(url, {signal: AbortSignal.timeout(9e3), headers: {"User-Agent": "Mozilla/5.0 (compatible; buying-signals/0.1)", Accept: "text/html,text/plain"}});
-        if (!r.ok || !r.url.startsWith("https://") || !/text\/(html|plain)/.test(r.headers.get("Content-Type") || "")) { await r.body?.cancel(); return {status: r.status, html: "", url: r.url} }
-        return {status: r.status, html: (await r.text()).slice(0, 6e5), url: r.url};
-      } catch { return {status: 0, html: "", url} }
-    };
-    const may = async url => {
-      const u = new URL(url); if (!rules.has(u.origin)) rules.set(u.origin, get(u.origin + "/robots.txt"));
-      const r = await rules.get(u.origin); return r.status >= 400 && r.status < 500 || r.status === 200 && allowed(r.html, u.pathname);
-    };
-    return async url => {
-      if (!await may(url)) return {html: "", url, refused: (await rules.get(new URL(url).origin)).status === 200};
-      const p = await get(url); return p.html && new URL(p.url).origin !== new URL(url).origin && !await may(p.url) ? {html: "", url, refused: true} : p;
-    };
-  }
-  async website(r, given, read, auto) {
-    const flat = s => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""), name = flat(words(r.company).join("")), tries = [];
-    if (given) tries.push(given);
-    else {
-      if (!auto) try { const said = await this.think("You know the official websites of companies in India. Answer with one domain name only, such as example.com, or the word unknown. Never guess.", `Official website of: ${r.company} (${r.sector || "company"}, ${(r.places || []).join(", ") || "India"})`, 60), d = /\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i.exec(said)?.[1]; if (d) tries.push(base(d)) } catch {}
-      if (/^[a-z0-9]{4,30}$/.test(name)) tries.push(name + ".com", name + ".in", name + ".co.in");
-    }
-    for (const host of [...new Set(tries)].slice(0, 4)) {
-      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || /^[\d.]+$|(^|\.)(linkedin|facebook|instagram|naukri|indeed|x|twitter|youtube)\.|workers\.dev$/.test(host)) continue;
-      let p = await read("https://" + host + "/"); if (p.refused && given) return p; if (!p.html) p = await read("https://www." + host + "/");
-      const first = flat(words(r.company)[0] || ""), title = flat(pageTitle(p.html));
-      // A site typed by a person is trusted. A guessed one must carry the company's name in its title.
-      if (p.html && (given || title.includes(name) || (first.length >= 5 && title.includes(first)))) return p;
-    }
-    return null;
-  }
   async find({id, site, auto}) {
     const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
     const r = JSON.parse(l.data), given = base((text(site) || this.own(l.id).site || "").replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "")), save = data => { this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, ?)", l.id, JSON.stringify(data), Date.now(), auto ? 1 : 0); this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), l.id); return {ok: true, found: data} };
-    const read = this.reader(), home = await this.website(r, given, read, auto);
-    if (home?.refused) throw new Refused(409, "That website asks not to be read by apps. Open it yourself instead.");
-    if (!home) { if (auto) this.sql.exec("INSERT OR IGNORE INTO found VALUES(?, ?, ?, 1)", l.id, JSON.stringify({site: "", emails: [], phones: [], people: [], at: Date.now()}), Date.now()); throw new Refused(404, given ? "That website could not be opened. Check the address." : "Their website could not be found. Type its address and try again.") }
-    const host = base(new URL(home.url).hostname); if (this.domainBlocked(host)) throw new Refused(409, BLOCKED);
-    const pages = [home, ...await Promise.all(usefulLinks(home.html, home.url).map(read))].filter(p => p.html), emails = new Map(), phones = new Map(), people = new Map(); let staff = null;
-    for (const p of pages) {
-      const c = readContacts(p.html, p.url, host); staff ||= readStaff(c.text, p.url); for (const e of c.emails) if (!emails.has(e.value)) emails.set(e.value, e); for (const t of c.phones) if (!phones.has(t.value)) phones.set(t.value, t);
-      for (const x of readPeople(c.text, p.url)) if (!people.has(x.name)) people.set(x.name, x);
-    }
+    const got = await lookup(r, given, {staff: readStaff, places: () => this.placeSites(), guess: () => this.guessSite(r, auto)});
+    if (got?.refused) throw new Refused(409, "That website asks not to be read by apps. Open it yourself instead.");
+    if (!got) throw new Refused(404, given ? "That website could not be opened. Check the address." : "Their website could not be found. Type its address and try again.");
+    if (this.domainBlocked(got.host)) throw new Refused(409, BLOCKED);
+    const {emails, phones, people, staff} = got;
     const order = ["HR", "Purchase and admin", "Marketing", "Named or other", "General"], list = (await this.keepAllowed([...emails.values()], e => ({email: e.value}))).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).slice(0, 12);
     // Does the domain take mail at all? null means that the check itself did not work.
     let mail = null; if (list.length) try { const m = await (await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(list[0].value.split("@")[1])}&type=MX`, {signal: AbortSignal.timeout(5e3), headers: {Accept: "application/dns-json"}})).json(); if (m.Status === 0 || m.Status === 3) mail = (m.Answer || []).some(a => a.type === 15) } catch {}
-    return save({site: new URL(home.url).origin, emails: list, phones: (await this.keepAllowed([...phones.values()], t => ({phone: t.value}))).slice(0, 6), people: (await this.keepAllowed([...people.values()], p => ({name: p.name, company: r.company}))).sort((a, b) => important(a.role) - important(b.role)).slice(0, 8), mail, staff: staff || await this.wikidata(r.company), sized: 1, pages: pages.length, at: Date.now()});
+    return save({site: got.site, emails: list, phones: (await this.keepAllowed([...phones.values()], t => ({phone: t.value}))).slice(0, 6), people: (await this.keepAllowed([...people.values()], p => ({name: p.name, company: r.company}))).sort((a, b) => important(a.role) - important(b.role)).slice(0, 8), mail, staff: staff || await this.wikidata(r.company), sized: 1, v: LOOKUP, pages: got.pages, at: Date.now()});
   }
   /** The number of employees from Wikidata, only when exactly one entry carries the company's own name. It counts everyone worldwide. */
   async wikidata(company) {
@@ -583,16 +547,24 @@ export class Store extends DurableObject {
       return best ? {count: best.count, year: best.year, from: "Wikidata", world: true, url: "https://www.wikidata.org/wiki/" + all[0].id} : null;
     } catch { return null }
   }
-  /** The next company to look up by itself: the strongest one not looked up yet, or not for 90 days. One a minute, at most 150 a day. */
+  /** Websites from the places list, by name: schools, colleges and hospitals that OpenStreetMap knows. */
+  async placeSites() { try { return (await (await this.env.ASSETS.fetch("https://app/places.json")).json()).places } catch { return [] } }
+  /** The AI's guess at a website. It is only used when the page itself carries the company's name. By itself the app asks at most 30 times a day, so that the free allowance stays for people. */
+  async guessSite(r, auto) {
+    if (auto) { const day = new Date().toISOString().slice(0, 10), used = this.get("guessed"), n = used?.day === day ? used.n : 0; if (n >= 30) return ""; this.set("guessed", {day, n: n + 1}) }
+    try { const said = await this.think("You know the official websites of companies in India. Answer with one domain name only, such as example.com, or the word unknown. Never guess.", `Official website of: ${r.company} (${r.sector || "company"}, ${(r.places || []).join(", ") || "India"})`, 60); return /\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i.exec(said)?.[1] || "" } catch { return "" }
+  }
+  /** The next company to look up by itself: the strongest one not looked up yet, or not for 90 days. Where no email or phone was found, again after 21 days, and at once when the way of looking has improved. One a minute, at most 300 a day. */
   nextFind() {
-    if (this.all("SELECT count(*) n FROM found WHERE auto = 1 AND at > ?", Date.now() - DAY)[0].n >= 150) return null;
-    return this.full(this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped' AND id NOT IN (SELECT id FROM found WHERE at > ? AND data LIKE '%sized%')", Date.now() - 90 * DAY)).find(r => r.company && r.signals?.length)?.id || null;
+    if (this.all("SELECT count(*) n FROM found WHERE auto = 1 AND at > ?", Date.now() - DAY)[0].n >= 300) return null;
+    const done = this.all("SELECT id, data, at FROM found WHERE at > ? AND data LIKE '%sized%'", Date.now() - 90 * DAY).filter(f => { const d = JSON.parse(f.data); return d.emails?.length || d.phones?.length || (d.v === LOOKUP && f.at > Date.now() - 21 * DAY) }), skip = new Set(done.map(f => f.id));
+    return this.full(this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped'").filter(l => !skip.has(l.id))).find(r => r.company && r.signals?.length)?.id || null;
   }
   async findOne() {
     const id = this.nextFind(); this.set("findAt", id ? Date.now() + MIN : 0); if (!id) return;
     let ok = true; try { await this.find({id, auto: true}) } catch { ok = false }
     // A site that refused or failed counts as looked up too, so that it is not asked again and again.
-    if (!ok) { const [f] = this.all("SELECT data FROM found WHERE id = ?", id), [l] = this.all("SELECT data FROM leads WHERE id = ?", id), had = f ? JSON.parse(f.data) : {site: "", emails: [], phones: [], people: [], at: Date.now()}; if (l) { const staff = had.staff || await this.wikidata(JSON.parse(l.data).company); this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, 1)", id, JSON.stringify({...had, staff, sized: 1}), Date.now()); if (staff) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), id) } }
+    if (!ok) { const [f] = this.all("SELECT data FROM found WHERE id = ?", id), [l] = this.all("SELECT data FROM leads WHERE id = ?", id), had = f ? JSON.parse(f.data) : {site: "", emails: [], phones: [], people: [], at: Date.now()}; if (l) { const staff = had.staff || await this.wikidata(JSON.parse(l.data).company); this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, 1)", id, JSON.stringify({...had, staff, sized: 1, v: LOOKUP}), Date.now()); if (staff) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), id) } }
   }
 
   // ---- Do not contact. For people only a fingerprint is kept, so that the same details cannot come back. Companies and domains are kept by name.

@@ -77,11 +77,17 @@ const kindOf = box => /^(hr|humanresources?|people|talent|careers?|jobs|recruit)
 export function readContacts(html, url, site) {
   const text = plain(html), emails = new Map(), phones = new Map();
   for (const m of (html.replace(/%40|&#64;|&commat;/gi, "@") + "\n" + text).matchAll(/\b[a-z0-9][a-z0-9._%+-]{0,63}@([a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){1,4})/gi)) {
-    const value = m[0].toLowerCase(), host = m[1].toLowerCase(); if (!(host === site || host.endsWith("." + site) || site.endsWith("." + host)) || /\.(png|jpe?g|gif|svg|webp|css|js)$/.test(value)) continue;
+    const value = m[0].toLowerCase(), host = m[1].toLowerCase(), label = h => h.split(".").sort((a, b) => b.length - a.length)[0];
+    // Their own domain, the same name under another ending, or a free mailbox with their name in it. Other free mailboxes may be private.
+    const own = host === site || host.endsWith("." + site) || site.endsWith("." + host) || (label(host).length >= 5 && label(host) === label(site)), free = /^(gmail|yahoo|outlook|hotmail|rediffmail)\.(com|in|co\.in)$/.test(host) && label(site).length >= 4 && value.split("@")[0].replace(/[^a-z0-9]/g, "").includes(label(site).replace(/-/g, ""));
+    if (!(own || free) || /\.(png|jpe?g|gif|svg|webp|css|js)$/.test(value)) continue;
     emails.set(value, {value, kind: kindOf(value.split("@")[0]), url});
   }
   const phone = raw => { let d = raw.replace(/\D/g, ""); if (/^0+91\d{10}$/.test(d)) d = d.replace(/^0+/, ""); if (/^0\d{10}$/.test(d)) d = "91" + d.slice(1); if (/^[6-9]\d{9}$/.test(d)) d = "91" + d; const free = /^1800\d{6,7}$/.test(d); if (free || /^91[1-9]\d{9}$/.test(d)) phones.set(d, {value: free ? d : "+" + d.slice(0, 2) + " " + d.slice(2, 7) + " " + d.slice(7), url}) };
   for (const m of html.matchAll(/href=["']tel:([^"']+)/gi)) { try { phone(decodeURIComponent(m[1])) } catch {} }
+  for (const m of html.matchAll(/"telephone"\s*:\s*"([^"]{8,30})"/gi)) if (/^\s*(\+?\s?91|0)/.test(m[1])) phone(m[1]);
+  // Ten digits without a country code are only taken for Indian on an Indian page.
+  if (/\.in$/.test(site) || /\+\s?91\b/.test(text)) for (const m of text.matchAll(/\b(?:ph|phone|tel|telephone|mob|mobile|call(?: us)?|contact(?: no| number)?)\b\.?\s*[:\-–]?\s*([6-9]\d{4}[\s-]?\d{5})\b/gi)) phone(m[1]);
   for (const m of text.matchAll(/(?:\+\s?91|\b0)[\s-]?\(?\d{2,5}\)?[\s-]?\d{2,5}[\s-]?\d{2,5}(?:[\s-]?\d{1,4})?/g)) phone(m[0]);
   return {emails: [...emails.values()], phones: [...phones.values()], text};
 }

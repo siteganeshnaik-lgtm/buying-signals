@@ -267,6 +267,30 @@ test("the strongest companies are looked up by themselves, one a minute, and not
   calls = []; await ingest([lead("Acme"), lead("Beta Corp")]); clock += 61e3; await store.alarm(); assert.equal(calls.filter(c => /acme|beta/.test(c.url)).length, 0);
 });
 
+test("more websites and contacts are found, and only on pages that belong to the company", async () => {
+  const {lookup} = await import("../worker/lookup.js"), was = globalThis.fetch, seen = [], web = pages => { const f = site(pages); globalThis.fetch = async u => { seen.push(String(u)); return f(String(u)) } }, list = m => [...m.keys()];
+  try {
+    // From the places list, with a contact page that the menu does not show, and a mailbox with the school's own name.
+    web({"https://greenvale.edu.in/": "<title>Welcome</title>", "https://greenvale.edu.in/contact-us": "greenvale.office@gmail.com private.person@gmail.com Phone: 98765 43210"});
+    let a = await lookup({company: "Green Vale School", places: ["Kochi"]}, "", {places: () => [["Green Vale School", "School", "Kochi", "", "https://www.greenvale.edu.in/x"]]});
+    assert.deepEqual([a.site, list(a.emails), [...a.phones.values()].map(x => x.value)], ["https://greenvale.edu.in", ["greenvale.office@gmail.com"], ["+91 98765 43210"]]);
+    // A rarer address counts only with the company's name in the title and India on the page.
+    web({"https://zentrix.org/": "<title>Zentrix</title>Ohio, call 6505551234"}); assert.equal(await lookup({company: "Zentrix"}, "", {}), null);
+    web({"https://zentrix.org/": "<title>Zentrix</title>Bengaluru, India. +91 80 4123 4567 mail hello@zentrix.co.in"}); a = await lookup({company: "Zentrix"}, "", {}); assert.deepEqual([list(a.emails), [...a.phones.values()].map(x => x.value)], [["hello@zentrix.co.in"], ["+91 80412 34567"]]);
+    // The AI's guess is checked in the same way, and one company never needs more requests than the server may make.
+    web({"https://wrong.com/": "<title>Another firm</title>India"}); seen.length = 0; assert.equal(await lookup({company: "Zentrix"}, "", {guess: () => "wrong.com"}), null); assert.ok(seen.includes("https://wrong.com/") && seen.length < 45, String(seen.length));
+    // A foreign number of ten digits is not taken for an Indian one.
+    web({"https://zentrix.com/": "<title>Zentrix</title>Phone: 6505551234"}); assert.equal((await lookup({company: "Zentrix"}, "", {})).phones.size, 0);
+  } finally { globalThis.fetch = was }
+});
+
+test("companies without an email or phone are looked up again by themselves", async () => {
+  await ingest([lead("Acme")]); answer = u => new Response("", {status: 404}); const id = store.all("SELECT id FROM leads")[0].id;
+  clock += 61e3; await store.alarm(); assert.equal(store.nextFind(), null); clock += 22 * 24 * HOUR; assert.equal(store.nextFind(), id);
+  store.sql.exec("UPDATE found SET at = ?, data = ? WHERE id = ?", clock, JSON.stringify({emails: [], phones: [], people: [], sized: 1}), id); assert.equal(store.nextFind(), id);   // looked up the old way
+  store.sql.exec("UPDATE found SET data = ? WHERE id = ?", JSON.stringify({emails: [{value: "hr@acme.com"}], phones: [], people: [], sized: 1}), id); assert.equal(store.nextFind(), null);
+});
+
 test("a person, a domain and a company that must not be contacted are deleted and stay away", async () => {
   const rows = () => [lead("Acme", {sheet: {status: "New", phone: "98765 43210"}}), lead("Beta", {sheet: {status: "New", email: "a@beta.in"}}), lead("Gamma")];
   await ingest(rows()); const cookie = await signIn(), a = await admin(cookie), data = async () => Object.fromEntries((await call("/data", null, {cookie})).body.rows.map(r => [r.company, r])), d = await data();
