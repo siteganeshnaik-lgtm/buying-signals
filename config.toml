@@ -6,6 +6,8 @@ language = "en"
 max_age_days = 14
 # Added to every news search.
 place = '(Bengaluru OR Bangalore OR Chennai OR Hyderabad OR Coimbatore OR Kochi OR Mysuru OR Visakhapatnam OR "Tamil Nadu" OR Karnataka OR Kerala OR Telangana)'
+# The news searches ask for the region in two parts, because Google ignores the end of a long search.
+parts = ['(Bengaluru OR Bangalore OR Mysuru OR Karnataka OR Chennai OR Coimbatore OR "Tamil Nadu")', '(Hyderabad OR Telangana OR Visakhapatnam OR "Andhra Pradesh" OR Kochi OR Kerala)']
 region = "South India"
 # Job openings count only in these places. Headlines naming one score higher.
 inside = ["Bengaluru", "Bangalore", "Karnataka", "Mysuru", "Mysore", "Mangaluru", "Hubballi", "Chennai", "Tamil Nadu",
@@ -27,11 +29,12 @@ fit_words = ["employees", "engineers", "freshers", "campus", "headcount", "workf
 fit_points = 5          # for each word, up to three
 hot = 87                # at or above this is priority A
 warm = 74               # at or above this is priority B; the rest are C
-skip = ["Australia", "Liverpool", "UWA", "Kumaraswamy", "Ashwini Vaishnaw", "GCC", "DGCA", "Great Place To Work®", "Karthikeyan Venkataraman", "UoH", "Interview Master", "Bengaluru Housing", "Hyderabad Housing", "Chennai Housing"]  # names to leave out: places and others that are not possible customers
+landlords = ["Table Space", "Simpliwork", "WeWork", "WeWork India", "BHIVE", "Smartworks", "Awfis", "IndiQube", "Gopalan Workspace", "Embassy REIT", "Brookfield"]   # their leases are for other companies
+skip = ["US", "EOI", "TNPDCL", "Chennai GCC", "Vegan", "Pani", "Malayali", "Q4", "First Facility", "Chandrababu Naidu", "Semiconductor", "Birth Charts", "AKTU", "Chennai Metro", "Australia", "Liverpool", "UWA", "Kumaraswamy", "Ashwini Vaishnaw", "GCC", "DGCA", "Great Place To Work®", "Karthikeyan Venkataraman", "UoH", "Interview Master", "Bengaluru Housing", "Hyderabad Housing", "Chennai Housing"]  # names to leave out: places and others that are not possible customers
 many = 100              # hiring this many people or more is shown as "Hiring 100+"
 contact_role = "HR head"  # used for the LinkedIn people-search link
 # Results containing these are dropped.
-ignore_words = ["stock price", "shares", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder", "assembly", "coach",
+ignore_words = ["IPL", "cricket", "Royals", "stock price", "shares", "share price", "IPO GMP", "horoscope", "mutual fund", "H-1B", "murder", "assembly", "coach",
                 "airport", "fund at", "second fund", "funding wrap", "funding roundup", "varsities", "high court",
                 "constable", "teachers", "sarkari", "vacancies", "recruitment 2026", "recruitment 2027", "railway", "minister",
                 "MLA", "RTC", "government to hire", "govt to hire", "arrested", "layoffs", "lays off", "temple",
@@ -59,13 +62,16 @@ news = ['("opens new office" OR "new campus" OR "opens office" OR "innovation ce
         '(inaugurates OR opens) (campus OR facility OR "delivery centre" OR "tech hub" OR "R&D centre") employees']
 must = ["opens", "to open", "expands", "inaugurates", "sets up", "to set up", "launches", "leases", "takes up", "picks up"]
 need_company = true
+need_place = true
 
 [[signal]]
 name = "Funding"
 weight = 50
+drop = ["order", "orders", "contract", "bonds", "tier II", "IPO", "InvIT", "grant", "concerns"]   # money, but not for a growing team
 news = ['startup (raises OR secures) ("pre-series A" OR "series A" OR "series B" OR "series C" OR crore)']
 must = ["raises", "raised", "secures", "secured", "bags", "closes"]
 need_company = true
+need_place = true
 
 [[signal]]
 name = "New HR leader"
@@ -82,6 +88,7 @@ weight = 45
 news = ['company (celebrates OR completes OR marks) (anniversary OR "years of" OR "great place to work")']
 must = ["celebrates", "completes", "marks"]
 need_company = true
+need_place = true
 
 [[signal]]
 name = "New factory"
@@ -94,6 +101,7 @@ also = ["factory", "plant", "manufacturing facility", "manufacturing unit"]
 early = ["to open", "to set up", "to invest", "begins work", "picks"]
 drop = ["AI factory", "power plant", "solar plant", "hydrogen plant", "treatment plant"]
 need_company = true
+need_place = true
 
 [[signal]]
 name = "Merger"
@@ -105,6 +113,7 @@ must = ["merges", "to merge", "merger", "acquires", "to acquire", "completes acq
 drop = ["NCLT", "demerger", "in talks", "wholly owned", "minority stake", "land", "acre", "acres", "plot", "theatre", "cricket",
         "Royal Challengers"]
 need_company = true
+need_place = true
 
 [[signal]]
 name = "Award win"
@@ -243,6 +252,7 @@ need_place = true
 "United Health's Optum" = "UnitedHealth Group"
 "CBA Services" = "Commonwealth Bank of Australia"
 "L&T" = "Larsen & Toubro"
+"Wilson" = "Sterling and Wilson"
 "AccorHotel" = "Accor"
 "Vodafoneidea" = "Vodafone Idea"
 "Tranetechnologies" = "Trane Technologies"

@@ -39,6 +39,11 @@ function budgetLine(r) {
   const guess = o.each.guess ? " This is a market guess" + (can("people") ? ". Type your own kit prices in Settings." : ".") : "", one = `₹${o.each.min.toLocaleString("en-IN")} to ₹${o.each.max.toLocaleString("en-IN")} a kit`;
   return o.count ? `Budget guess: ${rupees(o.min)} to ${rupees(o.max)}, for about ${o.count.toLocaleString("en-IN")} kits (${o.basis}).${guess}` : `Budget guess: ${one}. Ask how many people it is for.${guess}`;
 }
+/** The size of the order in one line, for the card. */
+function sizeLine(r) {
+  const o = r.offer; if (!o?.count) return "";
+  const kits = `About ${o.count.toLocaleString("en-IN")} kits`; return o.each && o.max ? `${kits}, ${rupees(o.min)} to ${rupees(o.max)}` : kits;
+}
 /** Festivals and gifting days that are still ahead. */
 const festivals = () => DATES.map(([d, name, lead, sectors, states]) => ({key: d + "|" + name, name, on: day(d), start: add(day(d), -lead), sectors, states})).filter(x => x.on >= today() && x.on - today() < 330 * 864e5);
 const fits = (r, x) => (!x.sectors || x.sectors.includes(r.sector)) && inState(r, x.states);
@@ -142,8 +147,6 @@ function drawToday() {
   const seen = {}, shownGaps = gaps.filter(m => (seen[m.sector] = (seen[m.sector] || 0) + 1) <= 2).slice(0, 6);
   $("tdGaps").replaceChildren(...(shownGaps.length ? shownGaps.map(m => li(`${m.sector} in ${m.place}`, [`${m.contacted} of ${m.found} contacted.`], button(`Show ${many(m.rows.length, "company", "companies")}`, () => focusOn(`${m.sector} in ${m.place}, not contacted yet`, m.rows)))) : [li("No big gaps right now.", [])]));
 }
-if (!kept.get("helped", false)) $("tdHelp").open = true;
-$("tdHelp").ontoggle = () => { if (!$("tdHelp").open) kept.set("helped", true) };
 $("askForm").onsubmit = async e => {
   e.preventDefault(); const b = $("askForm").querySelector("button"), out = $("askOut"); b.disabled = true; out.hidden = false; out.textContent = "Thinking… this can take up to 20 seconds.";
   try { out.textContent = (await api("/ask", {question: $("askQ").value})).text + "\n\nAI can make mistakes. Check a company before you contact it." } catch (x) { out.textContent = x.status ? x.message : "The server could not be reached. Try again." }

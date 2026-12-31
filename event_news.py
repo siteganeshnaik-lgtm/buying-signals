@@ -101,7 +101,7 @@ def find(events, now, fetch=get, pause=1):
     leads, found, failed = [], [], 0
     for s in SEARCHES + organisers(events, now):
         url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
-            {"q": f"{s} {PLACES} when:45d", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
+            {"q": f"when:45d {s} {PLACES}", "hl": "en-IN", "gl": "IN", "ceid": "IN:en"})
         try:
             items = list(parse_news(fetch(url)))
         except ERRORS:

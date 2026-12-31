@@ -228,6 +228,10 @@ test("the score follows the news, says why, and old news is no longer a reason t
   const big = {signals: ["Hiring 100+"], why: "Hiring of about 200 people in Chennai", title: "", date: at(1)}; let r = rate(big, {now, named: true}); assert.deepEqual([r.score, r.grade], [90, "Hot"]); assert.equal(r.why.length, 4);
   assert.equal(rate({signals: ["New office"], date: at(2)}, {now}).grade, "Warm"); assert.equal(rate({signals: ["Award win"], date: at(20)}, {now}).grade, "Cold");
   assert.equal(rate({...big, date: at(70)}, {now, named: true}).grade, "Cold"); assert.equal(rate({signals: []}, {now}).score, 0);
+  const ad = {signals: ["Hiring"], source: "Shine + Naukri", title: "Acme: HR Manager", date: at(1)};   // one vacancy is not a hiring drive
+  assert.equal(rate(ad, {now}).grade, "Cold"); assert.equal(rate({...ad, title: "Acme: Mega Walk-In for freshers"}, {now}).grade, "Warm"); assert.equal(rate(ad, {now, named: true}).grade, "Warm");
+  const office = {signals: ["New office", "Hiring"], title: "Acme leases 6.55 lakh sq ft office space in Bengaluru", why: "New office. Also: 19 new openings in 30 days"};
+  assert.equal(estimate(office, null).count, 6550); assert.equal(estimate({...office, title: "X leases 3 lakh sq ft to Acme, Beta and five other firms"}, null).count, 0);
   const e = estimate(big, {min: 500, max: 1000}); assert.deepEqual([e.count, e.min, e.max], [200, 100000, 200000]); assert.equal(estimate({signals: ["Funding"], title: "Raises ₹50 crore"}, {min: 1, max: 2}).count, 0);
 });
 

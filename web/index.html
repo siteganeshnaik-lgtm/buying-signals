@@ -90,6 +90,12 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
 #chBox{display:grid;grid-template-columns:minmax(15rem,22rem) 1fr;gap:1rem;align-items:start}#chBox:not(.open){grid-template-columns:1fr}#chLeft input{width:100%;margin-bottom:.6rem}#chList{overflow:hidden}#chList li{padding:0}#chList button{width:100%;text-align:left;border:0;border-radius:0;background:none;padding:.75rem 1rem;display:block}#chList button[aria-current=true]{background:var(--tint)}#chList b{display:flex;gap:.5rem;justify-content:space-between}#chList b span{font-weight:400}#chList p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bubbles{display:flex;flex-direction:column;gap:.5rem;max-height:52vh;overflow-y:auto;margin:.75rem 0;padding:.75rem;background:var(--bg);border-radius:9px}.bubble{max-width:min(34rem,85%);align-self:flex-start;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.5rem .75rem;white-space:pre-wrap;overflow-wrap:anywhere}.bubble.mine{align-self:flex-end;background:var(--tint);border-color:transparent}.bubble small{display:block;color:var(--soft);margin-top:.2rem}#chTalk textarea{width:100%}#chTalk h2{margin:0}
 @media(max-width:799px){#chBox,#chBox:not(.open){grid-template-columns:1fr}#chBox.open #chLeft{display:none}.bubbles{max-height:none}}
+/* A lead: the reason to call and one button. Everything else opens with "More". */
+.row{grid-template-columns:minmax(0,1fr)}.brief p{margin:.15rem 0}.brief .reason{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.brief .size{font-weight:600;color:var(--good)}
+.main1{display:flex;gap:.5rem;margin-top:.6rem;align-items:center}.main1 a{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:.3rem 1rem;border-radius:9px;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}.main1 select{flex:0 1 11rem;min-width:0}
+.open1>summary{display:none}.open1>.facts{margin-top:.25rem;color:var(--ink)}
+@media(max-width:48rem){li.row{padding:.85rem .95rem}.main1 a,.main1 select{flex:1 1 0;min-height:44px;margin:0}.main1 a{flex:1 0 auto;padding:.3rem .7rem;white-space:nowrap}.row .acts button,.row .acts a{min-height:44px}.main1 button{min-height:44px}#signals .filters>input{flex:1 1 0}#signals .filters.open{flex-wrap:wrap}#signals .filters{flex-wrap:nowrap}
+#tdStats{grid-template-columns:repeat(4,minmax(0,1fr));gap:.4rem}#tdStats>*{padding:.45rem .5rem;font-size:.75rem;line-height:1.2}#tdStats b{font-size:1.25rem}}
 </style>
 <main>
 <p id="wait" class="soft">Opening…</p>
@@ -105,19 +111,9 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
   <p class="note" id="said" role="status" hidden><span></span><button id="saidNext" hidden></button><button>Undo this change</button></p>
   <section id="today" hidden>
   <div class="head"><div><h1>Today</h1><p class="soft" id="tdMeta"></p></div><label class="field" id="meBox">You are<select id="me"></select></label></div>
-  <details id="tdHelp" class="card"><summary>How to use this app</summary><ol>
-  <li><b>Start here each day.</b> Do the follow-ups first, then the companies in the Hot list, from the top.</li>
-  <li><b>Read why.</b> Each card says what happened, what to pitch, the budget to expect and whom to ask for.</li>
-  <li><b>Reach them.</b> Press Call, WhatsApp or Email on the card. “Write message” has ready templates and can also draft with AI.</li>
-  <li><b>Set the stage</b> on the card, such as Contacted. The app then sets the next follow-up date for you.</li>
-  <li><b>Look further.</b> Leads has every company with filters, Events has expos to visit, and Report shows the results.</li></ol></details>
   <div class="stats" id="tdStats"></div>
   <p class="note" id="tdNew" hidden><span></span><button>Show new companies</button></p>
   <p class="note" id="tdLoose" hidden><span></span><button>Show these leads</button></p>
-  <div id="tdGoal"></div>
-  <form class="bar" id="askForm"><label class="field">Ask about your leads<input id="askQ" maxlength="500" required autocomplete="off" placeholder="Type a question"></label><button class="main">Ask the AI</button></form>
-  <div class="cats try" id="askTry"></div>
-  <p id="askOut" class="answer" role="status" hidden></p>
   <div class="two"><div>
   <div id="tdNow" hidden><h2>Follow up today</h2><ul id="tdFollow"></ul></div>
   <div class="head sub"><h2>Hot list: contact these first</h2><button id="tdShare" hidden>Share today’s list on WhatsApp</button></div><ul id="tdList"></ul><p id="tdNone" hidden>You have contacted every company on the list.</p>
@@ -125,7 +121,17 @@ meter{width:5rem;height:.5rem;margin-right:.5rem;vertical-align:middle}
   <div><h2>Gifting dates coming up</h2><ul id="tdDates"></ul></div>
   <div><h2>Biggest gaps</h2><ul id="tdGaps"></ul></div>
   </div></div>
+  <form class="bar" id="askForm"><label class="field">Ask about your leads<input id="askQ" maxlength="500" required autocomplete="off" placeholder="Type a question"></label><button class="main">Ask the AI</button></form>
+  <div class="cats try" id="askTry"></div>
+  <p id="askOut" class="answer" role="status" hidden></p>
+  <div id="tdGoal"></div>
   <h2>Your reach in South India</h2><p class="soft">Counts only companies this app has found. It cannot see your competitors.</p><div id="tdReach" class="scroll"></div>
+  <details id="tdHelp" class="card"><summary>How to use this app</summary><ol>
+  <li><b>Start here each day.</b> Do the follow-ups first, then the companies in the Hot list, from the top.</li>
+  <li><b>Read why.</b> Each card says what happened, what to pitch, the budget to expect and whom to ask for.</li>
+  <li><b>Reach them.</b> Press Call, WhatsApp or Email on the card. “Write message” has ready templates and can also draft with AI.</li>
+  <li><b>Set the stage</b> on the card, such as Contacted. The app then sets the next follow-up date for you.</li>
+  <li><b>Look further.</b> Leads has every company with filters, Events has expos to visit, and Report shows the results.</li></ol></details>
   </section>
   <section id="signals" hidden>
   <div class="head"><div><h1>Leads</h1><p class="soft" id="meta"></p></div><div class="acts"><button id="openPlaces">Schools, hospitals and offices</button><button id="addLead" class="main">Add a lead</button></div></div>

@@ -226,6 +226,7 @@ function editor(r) {
 function openLead(r, focus) {
   only = {label: r.company, ids: new Set([id(r)])}; cat = "all"; for (const i of [...PICKS, "st"]) $(i).value = "";
   show("signals"); draw(); scrollTo(0, 0); $("said").hidden = true;
+  const card = $("list").querySelector("details"); if (card) card.open = true;
   const box = $("list").querySelector(".edit"); if (focus !== "") box?.querySelector("button:only-child")?.click(); if (focus) box?.at?.[focus]?.focus();
 }
 // "Did you send it?" after WhatsApp or email was opened.
@@ -262,7 +263,8 @@ function lead(r, where) {
   head.append(el("span", "", r.company || "Company not clear"));
   if (r.company && r.signals.length) head.append(el("span", "pill " + r.grade, `${r.grade} ${r.score}`));
   if (r.early) pill("Not open yet", true); if (fresh.has(r)) pill("Just in", true); if (old && !status) pill("Old news");
-  // 1. The company, 2. the news and why it matters, 3. what to pitch, 4. whom to ask for, 5. how old the contact is.
+  // Seen at once: where they are, the reason to call, the size of the order and whom to ask for. The rest opens with "More".
+  // Below that, 1. the company, 2. the news and why it matters, 3. what to pitch, 4. whom to ask for, 5. how old the contact is.
   fact("Company", [cityOf(r) || "City not known", r.sector || "Industry not known", staffLine(r)].join(" · "));
   const when_ = r.date && r.signals[0] !== "Added by the team" ? short(new Date(r.date)) : "", why = [r.early ? r.why.replace(", not open yet", "") : r.why, r.size && !r.why.includes(r.size) && r.size + " in the news"].filter(Boolean).join(". ");
   const news = el("span", "", ""); news.append(el("b", "", r.signals.map(title).join(" + ") || "No news now"), [when_ && `, ${when_}`, why && why !== r.signals[0] && `. ${why}`].filter(Boolean).join("") + ". "); if (r.url) news.append(link(r.source === "Company job board" ? "See their open jobs" : "Read the news" + (r.source ? ` in ${r.source}` : ""), r.url));
@@ -281,8 +283,17 @@ function lead(r, where) {
   if (r.follow && !over) fact("Next step", el("span", isDue(r) ? "hot" : "", (status === "Won" ? "Ask for the next order" : "Follow up") + (r.follow <= iso(today()) ? ", due since " : " on ") + short(day(r.follow))));
   if (isLow(r)) fact("Kits running low", el("span", "hot", `Only ${own.stock} left. Ask about the next batch.`));
   if (own.notes?.length) fact("Last note", `${short(new Date(own.notes[0].at))}${own.notes[0].by ? ", " + own.notes[0].by : ""}: ${own.notes[0].text.slice(0, 160)}`);
-  mid.append(head, facts);
-  // One tap to reach them.
+  const brief = el("div", "brief", ""), line = (cls, text) => { if (text) brief.append(el("p", cls, text)) };
+  line("soft", [cityOf(r), r.signals.length ? r.signals.map(title).join(" + ") : "No news now", when_].filter(Boolean).join(" · "));
+  line("reason", r.title && r.signals[0] !== "Added by the team" ? (r.source === "Company job board" ? r.title.split(": ")[0] : r.title.replace(/ \| [^|]*$/, "")) : r.why);
+  if (!over && r.signals.length) line("size", sizeLine(r));
+  if (r.company && !over) line("soft", r.hidden ? "" : known ? `Ask for ${known}` : `Ask for the ${r.ask || "HR head"}`);
+  if (order.length) line("tag", order.join(" · "));
+  if (r.follow && !over) line(isDue(r) ? "hot" : "soft", (status === "Won" ? "Next order" : "Follow up") + (r.follow <= iso(today()) ? ", due since " : " on ") + short(day(r.follow)) + (own.owner ? " · " + own.owner : ""));
+  else if (own.owner) line("soft", "Owner: " + own.owner);
+  if (isLow(r)) line("hot", `Only ${own.stock} kits left. Ask about the next batch.`);
+  mid.append(head, brief);
+  // One tap to reach them. The best way stands on the card, the others are under "More".
   const acts = el("div", "acts", ""), go = (text, href, how) => { const a = el("a", "btn", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } a.addEventListener("click", () => { seen(r, how); if (how === "call") sentAsk(r, "Did you speak to them?"); else if (how !== "linkedin") sentAsk(r) }); acts.append(a) };
   if (phone) go(sheet.phone ? "Call" : "Call their office", "tel:" + (dial(phone) ? "+" + dial(phone) : phone), "call");
   if (dial(sheet.phone)) go("WhatsApp", "https://wa.me/" + dial(sheet.phone), "whatsapp");
@@ -304,7 +315,8 @@ function lead(r, where) {
     }
   }
   if (!can("assign") && own.owner) next.prepend(el("span", "soft", "Owner: " + own.owner));
-  const more = el("details", "soft", ""); more.append(el("summary", "", "News, notes and all contacts")); more.addEventListener("toggle", () => { if (more.open && more.isConnected && !more.told) { more.told = true; seen(r, "details") } });
+  const main = el("div", "main1", ""), way = acts.querySelector(":scope > a"); if (way) { way.classList.add("lead"); if (way.textContent === "Find on LinkedIn") way.textContent = "Find contact"; main.append(way) }
+  const more = el("details", "soft open1", ""); more.append(el("summary", "", "Details"), facts, acts, ...(next.childNodes.length ? [next] : [])); more.addEventListener("toggle", () => { if (more.open && more.isConnected && !more.told) { more.told = true; seen(r, "details") } });
   if (sheet.line) {
     const box = el("div", "offer", ""), b = el("button", "", "Copy this message");
     b.onclick = async () => { seen(r, "copy"); try { await navigator.clipboard.writeText(sheet.line); b.textContent = "Copied" } catch { b.textContent = "Select the text to copy" } setTimeout(() => b.textContent = "Copy this message", 2500) };
@@ -326,12 +338,13 @@ function lead(r, where) {
   if (r.company && r.signals.length) more.append(el("p", "", `Score ${r.score}, ${r.grade}: ` + smart(r).why.join(", ") + "."));
   if (r.company && r.id && can("audit")) more.append(historyOf(r));
   if (r.company && r.id && can("remove")) more.append(stopper(r));
-  mid.append(acts, ...(next.childNodes.length ? [next] : []), more);
   s.ariaLabel = "Stage of " + (r.company || r.title); s.disabled = !can("status"); s.dataset.s = status;
   for (const v of ["", ...STEPS]) s.add(new Option(stageName(v), v));
   s.value = status; s.onchange = () => { if (s.value !== "Lost") return mark(r, s.value); s.value = status; askLost(r, mid) };
+  const opener = button("More", () => { more.open = !more.open }); more.addEventListener("toggle", () => { opener.textContent = more.open ? "Less" : "More"; opener.ariaExpanded = String(more.open) }); opener.ariaExpanded = "false"; opener.ariaLabel = "More about " + (r.company || "this lead");
+  main.append(s, opener); mid.append(main, more);
   const asked = working.get("lost|" + id(r)); if (asked) mid.append(asked);
-  li.append(mid, s); return li;
+  li.append(mid); return li;
 }
 /** Lost needs a reason, so that the team learns why. */
 const LOSSES = ["Price too high", "Chose another vendor", "No budget now", "No need for gifts", "Never answered", "Too late for the date", "Other"];

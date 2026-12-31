@@ -4,6 +4,7 @@ const DAY = 864e5;
 // ---- The score. Change the points here; the reasons shown in the app follow by themselves.
 const BASE = {Hiring: 40, "Hiring 100+": 40, "New HR leader": 35, "New office": 40, "New factory": 40, "New hospital": 40, "New school": 40, "New college": 40, "New hotel": 40, "Real estate launch": 35, "New showroom": 30, Merger: 30, Funding: 30,
   "Medical device launch": 30, "Product launch": 25, "Big order win": 25, Milestone: 25, "Award win": 15, "Added by the team": 50};
+const JOB_SITES = /^(LinkedIn|Naukri|foundit|Shine|Apna|Cutshort|Wellfound|Internshala)\b/;
 const HOT = 70, WARM = 45, EXPIRES = 60;
 
 const num = s => Number(String(s).replace(/,/g, ""));
@@ -20,7 +21,9 @@ export function rate(r, {named = false, contact = false, earlier = false, now = 
   const add = (points, text) => { if (points) { score += points; why.push(`+${points} ${text}`) } };
   const best = [...signals].sort((a, b) => (BASE[b] || 20) - (BASE[a] || 20))[0]; if (!best) return {score: 0, grade: "Cold", why: ["no news now"]};
   // A handful of open jobs is a weaker reason than a hiring drive.
-  const few = best === "Hiring" && c.people > 0 && c.people < 10; add(few ? 30 : BASE[best] || 20, few ? "a few open jobs" : best === "Hiring 100+" ? "hiring" : best.toLowerCase());
+  const few = best === "Hiring" && c.people > 0 && c.people < 10, ad = best === "Hiring" && !c.people && JOB_SITES.test(r.source || ""), drive = ad && /walk-?\s?in/i.test(r.title || "");
+  // A single ad on a job site says little: it may be one vacancy at a small firm. A walk-in drive fills many places at once.
+  add(drive || few ? 30 : ad ? 20 : BASE[best] || 20, drive ? "a walk-in hiring drive" : ad ? "job ads, number of openings not known" : few ? "a few open jobs" : best === "Hiring 100+" ? "hiring" : best.toLowerCase());
   add(days <= 7 ? 20 : days <= 30 ? 10 : 0, days <= 7 ? "news from the last 7 days" : "news from the last 30 days");
   add(c.people >= 25 ? 20 : c.people >= 10 ? 10 : 0, `${c.people.toLocaleString("en-IN")} openings or people in the news`);
   add(c.area >= 5e4 || c.beds >= 100 || c.rooms >= 100 || c.homes >= 100 || c.students >= 500 || c.crore >= 100 ? 10 : 0, "a large place or project");
@@ -47,8 +50,9 @@ const COMMON = {min: 800, max: 2000};
 /** What to offer and roughly how many, only where the news gives a number to count from. */
 export function estimate(r, kit, staff = null) {
   const s = (r.signals || [])[0], gift = GIFT[s] || "Corporate gifts and kits", c = counts(r), each = kit?.max ? {...kit, guess: false} : {...COMMON, guess: true};
-  const [count, basis] = c.people >= 10 ? [c.people, `${c.people.toLocaleString("en-IN")} people or openings in the news`] : c.homes ? [c.homes, `${c.homes.toLocaleString("en-IN")} homes in the news`] : c.students ? [c.students, `${c.students.toLocaleString("en-IN")} students in the news`]
-    : c.area >= 1000 && (r.signals || []).includes("New office") ? [Math.round(c.area / 100 / 10) * 10, "one seat for every 100 sq ft of the office, a rough guide"]
+  const office = c.area >= 1000 && (r.signals || []).includes("New office"), shared = /\band (\w+ )?other (firms|companies|tenants)\b/i.test(r.title || "");
+  // The size of a new office says more than the jobs open there this month. A lease shared by several firms says nothing about one of them.
+  const [count, basis] = office ? shared ? [0, ""] : [Math.round(c.area / 100 / 10) * 10, "one seat for every 100 sq ft of the office, a rough guide"] : c.people >= 10 ? [c.people, `${c.people.toLocaleString("en-IN")} people or openings in the news`] : c.homes ? [c.homes, `${c.homes.toLocaleString("en-IN")} homes in the news`] : c.students ? [c.students, `${c.students.toLocaleString("en-IN")} students in the news`]
     // Occasions for everyone who works there. A worldwide number says little about one office, so large ones are left out.
     : staff && !staff.world && staff.count <= 5000 && [TEAM, YEARS].includes(OCCASION[s]) ? [staff.count, "one for each employee"] : [0, ""];
   return {gift, occasion: OCCASION[s] || CLIENTS, why: WHY[s] || "", count, basis, each, min: count * each.min, max: count * each.max};

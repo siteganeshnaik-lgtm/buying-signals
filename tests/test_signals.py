@@ -14,7 +14,7 @@ def fake(url):
     if "GCC" in url:
         raise OSError("down")
     rows = [("Chennai startup Acme raises $2M", 1), ("Acme Payments raises $2M", 1), ("Farco raises $5M in Jaipur", 1),
-            ("Acme share price raises eyebrows", 1), ("Oldco raises $9M", 30), ("=HYPERLINK raises $1M", 0)]
+            ("Acme share price raises eyebrows", 1), ("Oldco raises $9M", 30), ("=HYPERLINK raises $1M in Chennai", 12)]
     return ("<rss><channel>" + "".join(
         f"<item><title>{t} - ET</title><link>https://example.com/{n}</link>"
         f"<pubDate>{format_datetime(NOW - timedelta(days=d))}</pubDate><source>ET</source></item>"
@@ -36,10 +36,31 @@ class T(unittest.TestCase):
             "Gopalan Workspace leases 3 lakh sq ft to Hitachi Energy, Arrow Electronics and five other firms": "Hitachi Energy",
             "Scaler leases 10.47 lakh sq ft in Wipro campus in Bengaluru for 30 years to set up university": "Scaler",
             "AdOnMo to merge into Tiger Global-backed Mygate": "AdOnMo",
+            "India's Black Box CEO Plans to Add 1,000 Employees": "Black Box", "Movements. Fernandez Hospital names Neena Chakraborty as CHRO": "Fernandez Hospital",
+            "Telangana Deputy CM Unveils Epic International Hospitals in Hyderabad": "", "Global Chip Giants Rush To Hire Indian Engineers": "", "When a startup raises millions": "",
             "Hyderabad-based company gets grant": "", "India’s magnet plant opens in Hyderabad": "",
             "This Farm Startup Raises $4M": "", "Why the market is falling": "", "India to hire 1,000 staff": "",
         }.items():
             self.assertEqual(s.company(title), name, title)
+
+    def test_searches_keep_the_date_and_the_region(self):
+        """Google drops what comes after about 32 words, and with it the date limit."""
+        import urllib.parse
+        m = CFG["market"]
+        for signal in CFG["signal"]:
+            asked = [urllib.parse.parse_qs(urllib.parse.urlsplit(u).query)["q"][0] for _, _, u in s.requests_for(signal, m)]
+            self.assertEqual(len(asked), len(signal["news"]) * len(m["parts"]))
+            self.assertTrue(all(q.startswith("when:") for q in asked))
+        self.assertEqual({w for p in m["parts"] for w in ("Bengaluru", "Chennai", "Hyderabad", "Kochi") if w in p}, {"Bengaluru", "Chennai", "Hyderabad", "Kochi"})
+
+    def test_a_landlord_does_not_move_in(self):
+        import datetime
+        now = datetime.datetime.now(datetime.timezone.utc); office = next(x for x in CFG["signal"] if x["name"] == "New office")
+        got = lambda t: s.score({"title": t, "text": "", "date": now}, office, CFG, now)
+        self.assertIsNone(got("Simpliwork Offices leases 3.4 lakh sq ft in Bengaluru for 10 years"))
+        self.assertTrue(got("WeWork leases 3.14 lakh sq ft office space in Hyderabad to Amgen Technology"))
+        self.assertTrue(got("Godrej Ventures leases 2.7 lakh sq ft to PTC Software"))
+        self.assertIsNone(got("Mangalore University opens office for grievances"))
 
     def test_source_is_a_name(self):
         item = "<rss><channel><item><title>A signs B - {0}</title><link>https://n.example</link><pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate><source>{0}</source></item></channel></rss>"

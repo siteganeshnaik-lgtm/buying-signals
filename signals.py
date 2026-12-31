@@ -69,9 +69,10 @@ def parse_hn(data):
 def requests_for(signal, market):
     days, q = signal.get("days", market["max_age_days"]), urllib.parse.urlencode
     lang, country = market["language"], market["country"]
-    for s in signal.get("news", []):
+    # Google reads only about the first 32 words of a search, so the days come first and the region is asked for in parts.
+    for s, place in ((s, p) for s in signal.get("news", []) for p in market.get("parts") or [market["place"]]):
         yield "Google News", parse_news, "https://news.google.com/rss/search?" + q({
-            "q": f"{s} {market['place']} when:{days}d", "hl": f"{lang}-{country}",
+            "q": f"when:{days}d {s} {place}", "hl": f"{lang}-{country}",
             "gl": country, "ceid": f"{country}:{lang}"})
     for s in signal.get("reddit", []):
         yield "Reddit", parse_reddit, "https://www.reddit.com/search.rss?" + q({"q": s, "sort": "new", "t": "week"})
@@ -103,11 +104,16 @@ def company(title):
     runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
     name = runs[-1].strip(" ,:'\"") if runs else ""
     name = name.replace("\x01", " ")
+    name = re.sub(r"^.*\b[A-Za-z]{4,}\. (?=[A-Z])", "", name)   # 'Movements. Fernandez Hospital'
+    name = re.sub(r"\s+(CEO|CFO|MD|chairman|founder)$", "", name, flags=re.I)
+    # A politician, a crowd or a whole sentence, not one company.
+    if re.search(r"(?i)\b(CM|minister|companies|firms|startups|giants|majors?|rush|rewrites|set|1st|first)$|\b(CM|minister|rewrites|giants)\b", name):
+        return ""
     # Not buyers: people who cut ribbons, sums of money, and words too general to be a name. '3M', '1mg' and 'Union Bank' are names.
     if re.match(r"(?i)(cm|pm|mp|dy|deputy|chief|mayor|governor|collector|president|actor|minister|union(?! bank))\b|([₹$]|\d[\d,.]*(?:\W|$)|rs\.?\s|inr\s|usd\s)|(new |private |the |city |us |uk |india )?"
                 r"(hospital|hospitals|school|schools|college|university|hotel|hotels|developer|developers|builder|company|firm|bank|startup|group|realty)$", name):
         return ""
-    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|india|india[’']s|indian|govt|guv)$|this\s|.*-based$|.*[’']s$", name):
+    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|when|india|india[’']s|indian|govt|guv)$|this\s|.*-based$|.*[’']s$", name):
         return ""
     return name
 
@@ -172,9 +178,13 @@ def score(item, signal, cfg, now):
         return None
     if signal.get("need_company") and not company(item["title"]):
         return None
+    # They rent offices out to others, so a lease or a contract of theirs is not a team that moves in.
+    if signal["name"] in ("New office", "Big order win") and any(same_company(company(item["title"]), n) for n in s.get("landlords", [])):
+        return None
     m = cfg["market"]
     near = [w for w in m["inside"] if has(w, body)]
-    if signal.get("need_place") and not near:
+    # A lease names the size more often than the city, and Google was already asked for the region.
+    if signal.get("need_place") and not near and not (signal["name"] == "New office" and has("sq ft", body)):
         return None
     if not near and any(has(w, body) for w in m["outside"]):
         return None

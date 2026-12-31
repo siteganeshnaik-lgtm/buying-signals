@@ -51,7 +51,7 @@ def parse(site, headline):
 def news_url(query, days, market):
     lang, country = market["language"], market["country"]
     return "https://news.google.com/rss/search?" + urllib.parse.urlencode({
-        "q": f"{query} when:{days}d", "hl": f"{lang}-{country}", "gl": country, "ceid": f"{country}:{lang}"})
+        "q": f"when:{days}d {query}", "hl": f"{lang}-{country}", "gl": country, "ceid": f"{country}:{lang}"})
 
 
 def find(cfg, now, fetch, pause=1):
