@@ -18,7 +18,7 @@ export function counts(r) {
 export function rate(r, {named = false, contact = false, earlier = false, now = Date.now()} = {}) {
   const c = counts(r), signals = r.signals || [], days = r.date ? (now - Date.parse(r.date)) / DAY : 999, why = []; let score = 0;
   const add = (points, text) => { if (points) { score += points; why.push(`+${points} ${text}`) } };
-  const best = [...signals].sort((a, b) => (BASE[b] || 20) - (BASE[a] || 20))[0]; if (!best) return {score: 0, grade: "Watch", why: ["no news now"]};
+  const best = [...signals].sort((a, b) => (BASE[b] || 20) - (BASE[a] || 20))[0]; if (!best) return {score: 0, grade: "Cold", why: ["no news now"]};
   // A handful of open jobs is a weaker reason than a hiring drive.
   const few = best === "Hiring" && c.people > 0 && c.people < 10; add(few ? 30 : BASE[best] || 20, few ? "a few open jobs" : best === "Hiring 100+" ? "hiring" : best.toLowerCase());
   add(days <= 7 ? 20 : days <= 30 ? 10 : 0, days <= 7 ? "news from the last 7 days" : "news from the last 30 days");
@@ -29,18 +29,29 @@ export function rate(r, {named = false, contact = false, earlier = false, now = 
   if (score > 100) { score = 100; why.push("100 is the most") }
   // Old news is no longer a reason to call.
   if (days > EXPIRES && best !== "Added by the team" && score >= WARM) { score = WARM - 1; why.push("the news is older than 60 days") }
-  return {score, grade: score >= HOT ? "Hot" : score >= WARM ? "Warm" : "Watch", why};
+  return {score, grade: score >= HOT ? "Hot" : score >= WARM ? "Warm" : "Cold", why};
 }
 
 const GIFT = {"Hiring 100+": "Welcome kits for new joiners", "Hiring": "Welcome kits for new joiners", "New HR leader": "Welcome kits and a yearly gifting plan", "New office": "Welcome kits for the office team", "New factory": "Kits for the plant team and opening gifts",
   "New hospital": "Kits for doctors and nurses, and opening gifts", "New school": "Kits for students and teachers", "New college": "Kits for students and faculty, and mementos", "New hotel": "Kits for the opening team and gifts for guests", "New showroom": "Gifts for first customers",
   "Real estate launch": "Booking and handover gifts for home buyers", "Product launch": "Launch kits for dealers and press", "Medical device launch": "Gifts for doctor meets and dealers", "Merger": "One kit for the joined teams", "Award win": "Mementos for the team", "Milestone": "Mementos for the team", "Big order win": "Gifts for the project team", "Funding": "Welcome kits as the team grows"};
+// The moment to give a gift, and why the news is a reason to call. The app shows both on the card.
+const OPENING = "Opening", ONBOARD = "Onboarding kits", LAUNCH = "Launch event", TEAM = "Team celebration", CLIENTS = "Client appreciation", YEARS = "Anniversary or milestone";
+const OCCASION = {Hiring: ONBOARD, "Hiring 100+": ONBOARD, "New HR leader": ONBOARD, Funding: ONBOARD, "New office": OPENING, "New factory": OPENING, "New hospital": OPENING, "New school": OPENING, "New college": OPENING, "New hotel": OPENING, "New showroom": OPENING,
+  "Product launch": LAUNCH, "Medical device launch": LAUNCH, "Real estate launch": CLIENTS, Merger: TEAM, "Award win": TEAM, "Big order win": TEAM, Milestone: YEARS};
+const OPENS = "An opening needs gifts for the first team and for guests, and suppliers are chosen before the day.", JOINS = "New people join in the next weeks, and each of them can get a welcome kit.";
+const WHY = {Hiring: JOINS, "Hiring 100+": "A large group joins together, so one order can cover all of them.", "New HR leader": "A new HR head often reviews suppliers and wants a quick, visible win.", Funding: "New money usually means new people, and a wish to thank the team.", "New office": "Staff move to new desks, a natural day for a kit on each one.", "New factory": OPENS, "New hospital": OPENS, "New school": OPENS, "New college": OPENS, "New hotel": OPENS, "New showroom": OPENS,
+  "Product launch": "Launches need gifts for dealers, press and the team that built it.", "Medical device launch": "Launches come with doctor and dealer meets, where gifts are usual.", "Real estate launch": "Home buyers get gifts at booking and at handover.", Merger: "Two teams become one, and a shared gift helps to mark it.", "Award win": "The people who won it deserve something to keep.", "Big order win": "A new project team is being formed and celebrated.", Milestone: "Anniversaries are planned weeks ahead, with a gift for every employee.", "Added by the team": "Your own contact, so the first call is warm."};
+// What kits commonly cost in India, used until the admin types their own prices.
+const COMMON = {min: 800, max: 2000};
 /** What to offer and roughly how many, only where the news gives a number to count from. */
-export function estimate(r, kit) {
-  const gift = GIFT[(r.signals || [])[0]] || "Corporate gifts and kits", c = counts(r);
+export function estimate(r, kit, staff = null) {
+  const s = (r.signals || [])[0], gift = GIFT[s] || "Corporate gifts and kits", c = counts(r), each = kit?.max ? {...kit, guess: false} : {...COMMON, guess: true};
   const [count, basis] = c.people >= 10 ? [c.people, `${c.people.toLocaleString("en-IN")} people or openings in the news`] : c.homes ? [c.homes, `${c.homes.toLocaleString("en-IN")} homes in the news`] : c.students ? [c.students, `${c.students.toLocaleString("en-IN")} students in the news`]
-    : c.area >= 1000 && (r.signals || []).includes("New office") ? [Math.round(c.area / 100 / 10) * 10, "one seat for every 100 sq ft of the office, a rough guide"] : [0, ""];
-  return {gift, count, basis, min: count && kit?.min ? count * kit.min : 0, max: count && kit?.max ? count * kit.max : 0};
+    : c.area >= 1000 && (r.signals || []).includes("New office") ? [Math.round(c.area / 100 / 10) * 10, "one seat for every 100 sq ft of the office, a rough guide"]
+    // Occasions for everyone who works there. A worldwide number says little about one office, so large ones are left out.
+    : staff && !staff.world && staff.count <= 5000 && [TEAM, YEARS].includes(OCCASION[s]) ? [staff.count, "one for each employee"] : [0, ""];
+  return {gift, occasion: OCCASION[s] || CLIENTS, why: WHY[s] || "", count, basis, each, min: count * each.min, max: count * each.max};
 }
 
 // ---- Public contacts, from the company's own website only
@@ -69,6 +80,11 @@ export function readContacts(html, url, site) {
   for (const m of html.matchAll(/href=["']tel:([^"']+)/gi)) { try { phone(decodeURIComponent(m[1])) } catch {} }
   for (const m of text.matchAll(/(?:\+\s?91|\b0)[\s-]?\(?\d{2,5}\)?[\s-]?\d{2,5}[\s-]?\d{2,5}(?:[\s-]?\d{1,4})?/g)) phone(m[0]);
   return {emails: [...emails.values()], phones: [...phones.values()], text};
+}
+/** The number of employees a company states about itself. */
+export function readStaff(text, url) {
+  for (const m of text.matchAll(/(\d[\d,]{1,9})\s*\+?\s*(?:strong\s+)?(?:employees|team members|staff members|people strong)\b(?!\s+(?:trained|served|benefit|placed|of our clients))/gi)) { const count = num(m[1]); if (count >= 10 && count <= 2e6) return {count, from: "their website", url} }
+  return null;
 }
 /** Does robots.txt let everyone read this path? The longest rule that fits decides. */
 export function allowed(robots, path) {

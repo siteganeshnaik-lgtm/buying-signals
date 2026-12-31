@@ -18,22 +18,31 @@ Changing `SITE_PASSWORD` signs everyone out at the next update. **Forgot the adm
 ## Signing in
 A sign-in is kept in a cookie that page code cannot read, so a refresh does not sign anyone out. The admin chooses in Settings after how long without use people are signed out. Background updates do not count as use. The password itself is never sent: the browser works out a value from it, and the server compares that.
 
+**User types** (`worker/access.js`): Manager, Staff, Partner, Caller and Viewer to begin with, in order from top to bottom. The admin can change what each may do, add types, move them up or down, and switch single rights on or off for one person. Someone with the right to manage sign-ins can do so only for types below their own, and only with rights they have. The server checks every right; the page only hides what is not allowed.
+
+**Audit log:** who viewed, contacted, edited, exported, deleted or signed in, and when, under Report. "Viewed" means that the details were opened or a contact button was pressed, not that the lead was seen in the list. Phone numbers, emails and the text of notes are not written to it. Entries are kept for a year.
+
 ## API and webhooks
 Settings creates keys and connections, and shows examples.
 - **Pull:** `GET /api/v1/leads`, `/events` and `/people` with the header `X-API-Key`. Filters, pages, `updated_since` and `format=csv` are described in `/api/v1/openapi.json`.
 - **Write back:** `PATCH /api/v1/leads/{id}` with `{"status": "Won"}`, if the key allows it.
 - **Push:** webhooks send new companies, status changes and people met as they happen. `X-Signature` is `sha256=` and the HMAC-SHA256 of the body with the connection's secret. A failed delivery is tried five more times over about 15 hours.
 
-**GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Send to GiftFlow" button, which asks for a name and phone number because GiftFlow needs them. Nothing is sent by itself.
+**GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Add to CRM" button, which asks for a name and phone number because GiftFlow needs them. Nothing is sent by itself.
 
 ## Today, ranking and the AI helper
 - **Today** (`web/today.js`) lists whom to contact now, gifting dates with the day to start, how far the team has come with each type of organisation, and the biggest gaps. Festival dates are typed in up to New Year 2028, so extend `DATES` during 2027.
-- **Score:** one number from 0 to 100 with its reasons, worked out in `worker/insight.js`: the kind of news, how fresh it is, the number of openings, size, time before opening, and a known contact. Hot is 70 or more, Warm 45 or more, and the rest is Watch. News older than 60 days never counts as Hot or Warm. The order of the list also learns from the team's own results after five tries. `signals.py` sends the same score to the Google Sheet, without the points for a known contact.
+- **Score:** one number from 0 to 100 with its reasons, worked out in `worker/insight.js`: the kind of news, how fresh it is, the number of openings, size, time before opening, and a known contact. Hot is 70 or more, Warm 45 or more, and the rest is Cold. News older than 60 days never counts as Hot or Warm. The order of the list also learns from the team's own results after five tries. `signals.py` sends the same score to the Google Sheet, without the points for a known contact.
 - **Public contacts:** the server reads the home, contact, team and about pages of a company's own website, follows its robots.txt, and keeps each email, phone and named person with the page and date. It looks up the strongest companies by itself, one a minute and at most 150 a day, and again after 90 days. It never opens LinkedIn, guesses an address or gives names to an AI.
 - **Sign-ins:** the shared app password, the admin password, and a password for each staff member or partner, made in Settings. The shared one can be switched off there.
 - **Working together:** the page asks every 15 seconds what colleagues changed and shows it when nobody is typing. If two people change the same status, the second is told and chooses.
+- **On each card:** the company and its size, the news with its date, what to pitch with a budget guess, whom to ask for, and when the contact was last checked. The budget uses the kit prices from Settings, or a market guess. Company size comes from the company's own website or an exact name match in Wikidata, so many companies have none.
+- **Stages:** New, Contacted, Replied, Meeting, Quote sent, Won, Lost. Lost needs a reason. A new stage sets the next follow-up date, and a lead without an owner goes to the first person who works on it.
+- **Templates:** neutral first messages per occasion are in `web/today.js`. The admin's own wording is typed in Settings and stays on the server.
+- **Duplicates:** a new lead is compared by name, website and phone, and the person decides.
+- **Results** (`worker/results.js`, Report page): leads to orders per week and month, Hot leads contacted within 24 hours, money by signal, results per person, and reasons for lost leads.
 - **Do not contact:** deletes a person, a company or a web domain and keeps them out. For people only a fingerprint (SHA-256) is stored.
-- **Daily report:** optional, at an hour the admin chooses, to a Telegram bot connected in Settings, with a warning when no update has arrived for 6 hours.
+- **Daily report:** optional, at an hour the admin chooses, to a Telegram bot or, through a Resend key, to an email address, both connected in Settings, with a warning when no update has arrived for 6 hours.
 - **Places** (`places.py`, once a month): schools, colleges, hospitals and offices that publish a phone, website or email. Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the Open Database Licence, which also covers `web/places.json`.
 - **AI helper:** writes messages and answers questions with Cloudflare's own AI models on the free daily allowance. It gets company facts, never phone numbers, emails or notes. The description of the business is typed in Settings and is not in this repository.
 
@@ -65,7 +74,7 @@ After you sign in, **Events** lists upcoming expos, trade fairs and HR meetups i
 **Follow-ups and names:** a follow-up date chosen in the app stands until someone changes the date in the sheet. When the news writes a company's name differently, it keeps its status, contact and history. Fixed names and types are under `[alias]` and `[[sector]]` in `config.toml`.
 
 **Team notes** (`web/team.js`): each event can have an owner, a follow-up date, a result, notes and the people met there. The Report tab shows what is due, who is doing what and a short summary to copy.
-- Staff and partners are added under "Your team" in Report. Owners are chosen from that list. It is a list of names, not separate logins: everyone uses the same password.
+- Staff and partners are added under "Your team" in Report. Owners are chosen from that list. It is a list of names; sign-ins are made in Settings.
 - Notes are kept on the app's server and shared with everyone who signs in. Each browser also keeps a copy until sign-out, for times without a connection.
 - Scores learn from the team: once two or more events of the same type or city have a status or result, similar events move up or down by at most 10 and 6 points. The reason is always shown.
 - `event_history.py` lists what changed in `events.json`, read from this repository's own history. Do not rename events, because notes are matched by name.
@@ -75,6 +84,6 @@ In a public repository anyone can read `events.json`, so keep private notes out 
 
 ## Good to know
 - Refresh loads the newest finished update. The page also does this by itself every 30 minutes. GitHub can start updates late when it is busy.
-- Hot, Warm and Watch come from public news and public contacts. In the API, priority A, B and C mean the same three grades.
+- Hot, Warm and Cold come from public news and public contacts. In the API, priority A, B and C mean the same three grades.
 - Company names are read from headlines and can be wrong. Check before you contact anyone.
 - GitHub pauses scheduled runs after 60 days with no change to a public repository. Re-enable it in the Actions tab.

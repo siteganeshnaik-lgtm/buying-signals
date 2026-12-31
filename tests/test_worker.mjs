@@ -226,8 +226,8 @@ const ACME = {"https://acme.com/robots.txt": "User-agent: *\nDisallow: /team/pri
 test("the score follows the news, says why, and old news is no longer a reason to call", () => {
   const now = Date.parse("2026-12-25T00:00:00Z"), at = d => new Date(now - d * 864e5).toISOString();
   const big = {signals: ["Hiring 100+"], why: "Hiring of about 200 people in Chennai", title: "", date: at(1)}; let r = rate(big, {now, named: true}); assert.deepEqual([r.score, r.grade], [90, "Hot"]); assert.equal(r.why.length, 4);
-  assert.equal(rate({signals: ["New office"], date: at(2)}, {now}).grade, "Warm"); assert.equal(rate({signals: ["Award win"], date: at(20)}, {now}).grade, "Watch");
-  assert.equal(rate({...big, date: at(70)}, {now, named: true}).grade, "Watch"); assert.equal(rate({signals: []}, {now}).score, 0);
+  assert.equal(rate({signals: ["New office"], date: at(2)}, {now}).grade, "Warm"); assert.equal(rate({signals: ["Award win"], date: at(20)}, {now}).grade, "Cold");
+  assert.equal(rate({...big, date: at(70)}, {now, named: true}).grade, "Cold"); assert.equal(rate({signals: []}, {now}).score, 0);
   const e = estimate(big, {min: 500, max: 1000}); assert.deepEqual([e.count, e.min, e.max], [200, 100000, 200000]); assert.equal(estimate({signals: ["Funding"], title: "Raises ₹50 crore"}, {min: 1, max: 2}).count, 0);
 });
 
@@ -337,4 +337,82 @@ test("the Telegram report can be moved to another hour, connected again and swit
   chat("Sales team"); assert.deepEqual((await a("/report", {again: true})).body.report, {to: "Sales team", hour: 18});
   answer = () => Response.json({ok: false, description: "Unauthorized"}, {status: 401}); assert.equal((await a("/report", {token: "9" + token})).status, 400); assert.equal(store.get("report").token, token);   // a wrong new token leaves the old one working
   await a("/report", {off: true}); assert.equal(store.get("report"), null);
+});
+
+const person = async (a, name, type, letter) => { const r = await a("/staff/add", {name, type, proof: letter.repeat(64)}); assert.equal(r.status, 200, r.body.error); return signIn(letter.repeat(64)) };
+
+test("a user type decides what a person sees and may do, on the server too", async () => {
+  await ingest([lead("Acme", {sheet: {status: "New", phone: "98765 43210", line: "Hi"}}), lead("Beta")]); const a = await admin(await signIn()), get = async c => (await call("/data", null, {cookie: c})).body;
+  const viewer = await person(a, "Vani", "viewer", "1"), caller = await person(a, "Kumar", "caller", "2"), staff = await person(a, "Priya", "staff", "3"), acme = (await get(staff)).rows.find(r => r.company === "Acme").id, beta = (await get(staff)).rows.find(r => r.company === "Beta").id;
+  await call("/lead", {id: acme, set: {name: "Ravi", value: 500000, owner: "Kumar"}, note: "Call 98765 43210"}, {cookie: staff});
+  const seen = await get(viewer), row = seen.rows.find(r => r.id === acme); assert.equal(seen.rows.length, 2); assert.equal(/98765|Ravi|500000/.test(JSON.stringify(seen)), false); assert.equal(row.hidden, true); assert.equal(row.offer.max, 0); assert.equal(seen.sheet, null);
+  for (const [path, body] of [["/status", {id: acme, status: "Won"}], ["/lead", {id: acme, note: "x"}], ["/lead/add", {company: "New"}], ["/export", {what: "x", count: 1}], ["/find", {id: acme}], ["/block", {id: acme}], ["/follow", {id: acme, follow: ""}], ["/ask", {question: "x"}]]) assert.equal((await call(path, body, {cookie: viewer})).status, 403, path);
+  assert.equal((await call("/audit", null, {cookie: viewer})).status, 403); assert.equal((await call("/changes?since=0", null, {cookie: viewer})).body.rows.some(r => r.own.name), false);
+  // A caller has only their own leads.
+  let mine = await get(caller); assert.deepEqual(mine.rows.map(r => r.company), ["Acme"]); assert.equal(mine.rows[0].own.name, "Ravi"); assert.equal(mine.rows[0].own.value, undefined); assert.equal(mine.market.reduce((n, m) => n + m.found, 0), 1);
+  assert.equal((await call("/status", {id: beta, status: "Contacted"}, {cookie: caller})).status, 404); assert.equal((await call("/lead", {id: acme, set: {owner: "Priya"}}, {cookie: caller})).status, 403); assert.equal((await call("/lead", {id: acme, set: {value: 5}}, {cookie: caller})).status, 403);
+  clock += 1000; await call("/lead", {id: acme, set: {owner: "Priya"}}, {cookie: staff}); const c = (await call("/changes?since=" + (clock - 500), null, {cookie: caller})).body; assert.deepEqual([c.total, c.rows.length, c.gone], [0, 0, [acme]]);
+  // One right can be switched on for one person, and a whole type can be changed.
+  const access = mine.access, kumar = (await a("")).body.staff.find(p => p.name === "Kumar").id; await a("/staff/rights", {id: kumar, rights: {all: true, contacts: true, status: true, edit: true, ai: false}});
+  mine = await get(caller); assert.equal(mine.rows.length, 2); assert.notEqual(mine.access, access); assert.equal((await call("/ask", {question: "x"}, {cookie: caller})).status, 403);
+  assert.equal((await a("/types/save", {name: "Intern", rights: ["all", "contacts", "nonsense"]})).status, 200); const types = (await a("")).body.types, intern = types.find(t => t.name === "Intern"); assert.deepEqual(intern.rights, ["all", "contacts"]); assert.equal((await a("/types/save", {name: "intern", rights: []})).status, 409);
+  await a("/staff/type", {id: kumar, type: intern.id}); assert.equal((await a("/types/remove", {id: intern.id})).status, 409); assert.equal((await call("/status", {id: beta, status: "Contacted"}, {cookie: caller})).status, 403);
+  await a("/types/save", {id: "shared", rights: ["contacts"]}); const shared = await signIn(); assert.equal((await get(shared)).rows.length, 2); assert.equal((await call("/export", {what: "x", count: 1}, {cookie: shared})).status, 403);
+});
+
+test("a manager handles only people below them, and gives no right they lack", async () => {
+  await ingest([lead("Acme")]); const a = await admin(await signIn()), boss = await person(a, "Meena", "manager", "1"), other = await person(a, "Mohan", "manager", "2"); await person(a, "Priya", "staff", "3");
+  const m = (p, b) => call("/admin" + p, b, {cookie: boss}), s = (await m("")).body, all = (await a("")).body.staff, id = n => all.find(p => p.name === n).id; assert.equal(s.limited, true); assert.deepEqual(s.staff.map(p => p.name), ["Priya"]); assert.equal("sessions" in s, false); assert.equal(s.types.some(t => t.id === "manager"), false);
+  assert.equal((await m("/staff/add", {name: "Anu", type: "caller", proof: "4".repeat(64)})).status, 200); assert.equal((await m("/staff/add", {name: "Boss", type: "manager", proof: "5".repeat(64)})).status, 403);
+  assert.equal((await m("/staff/remove", {id: id("Mohan")})).status, 403); assert.equal((await m("/staff/remove", {id: id("Meena")})).status, 403); assert.equal((await m("/staff/type", {id: id("Priya"), type: "manager"})).status, 403); assert.equal((await m("/staff/rights", {id: id("Meena"), rights: {}})).status, 403);
+  for (const p of ["/staff/only", "/types/save", "/settings", "/keys/add", "/mail"]) assert.equal((await m(p, {on: true})).status, 403, p); assert.equal((await m("/backup")).status, 403);
+  await a("/staff/rights", {id: id("Meena"), rights: Object.fromEntries((await a("")).body.types[0].rights.map(r => [r, r !== "export"]))}); assert.equal((await m("/staff/rights", {id: id("Priya"), rights: {export: true}})).status, 403); assert.ok(other);
+});
+
+test("the audit log tells who viewed, changed, exported and deleted, without contact details", async () => {
+  await ingest([lead("Acme"), lead("Beta")]); const a = await admin(await signIn()), priya = await person(a, "Priya", "staff", "3"), id = (await call("/data", null, {cookie: priya})).body.rows.find(r => r.company === "Acme").id, go = (p, b) => call(p, b, {cookie: priya});
+  await go("/seen", {id, how: "details"}); await go("/seen", {id, how: "details"}); await go("/seen", {id, how: "call"}); await go("/lead", {id, set: {phone: "98765 43210"}, note: "Secret note"}); await go("/status", {id, status: "Contacted"}); await go("/export", {what: "Leads", count: 2, filters: "City: Chennai"}); await go("/block", {id, whole: true});
+  const boss = await signIn(ADMIN), log = (await call("/audit?who=Priya", null, {cookie: boss})).body; assert.deepEqual(log.rows.map(r => r.kind), ["Deleted", "Stage changed", "Exported", "Assigned", "Stage changed", "Edited", "Edited", "Contacted", "Viewed", "Signed in"]);
+  assert.equal(/98765|Secret/.test(JSON.stringify(log)), false); assert.match(log.rows.find(r => r.kind === "Exported").detail, /2 rows. Filters: City: Chennai/); assert.equal(log.rows[0].company, "Acme"); assert.ok(log.people.includes("Admin"));
+  assert.equal((await call("/audit?kind=Viewed", null, {cookie: boss})).body.rows.length, 1); assert.equal((await call("/audit?from=2026-12-26", null, {cookie: boss})).body.rows.length, 0); assert.equal((await call("/seen", {id: "x", how: "details"}, {cookie: boss})).status, 404);
+  const c2 = await signIn(); await call("/lead/add", {company: "Kaveri"}, {cookie: c2, headers: {"X-Name": "Anu%20K"}}); assert.equal((await call("/audit?kind=Added", null, {cookie: boss})).body.rows[0].who, "Shared password (Anu K)");
+});
+
+test("Lost needs a reason, each stage sets the next step, and the first person to act owns the lead", async () => {
+  await ingest([lead("Acme")]); const a = await admin(await signIn()), priya = await person(a, "Priya", "staff", "3"), get = async () => (await call("/data", null, {cookie: priya})).body.rows[0], id = (await get()).id, go = b => call("/status", {id, ...b}, {cookie: priya});
+  await go({status: "Contacted"}); let r = await get(); assert.deepEqual([r.own.owner, r.follow], ["Priya", "2026-12-28"]); clock += 5 * 864e5; await go({status: "Quoted"}); assert.equal((await get()).follow, "2027-01-02");
+  const no = await go({status: "Lost"}); assert.deepEqual([no.status, no.body.reason], [400, true]); await go({status: "Lost", reason: "Price too high: 20% over"}); r = await get(); assert.deepEqual([r.status, r.follow, r.own.lost.reason], ["Lost", "", "Price too high: 20% over"]); assert.match(r.own.notes[0].text, /^Lost: Price/);
+});
+
+test("a company is not added twice under another name, website or phone", async () => {
+  await ingest([lead("Acme")]); const cookie = await signIn(), add = b => call("/lead/add", b, {cookie}); await add({company: "Kaveri Mills", phone: "+91 98765 43210", site: "https://www.kaveri.example/about", email: "hr@kaveri.example"});
+  for (const [b, why] of [[{company: "KM Textiles", phone: "09876543210"}, /same phone/], [{company: "KM Textiles", site: "kaveri.example"}, /same website/], [{company: "KM Textiles", email: "ceo@kaveri.example"}, /same website/], [{company: "Kaveri Mills Textiles"}, /nearly the same name/]]) { const r = await add(b); assert.equal(r.status, 409); assert.match(r.body.error, why); assert.equal(r.body.twins[0].company, "Kaveri Mills") }
+  assert.equal((await add({company: "KM Textiles", phone: "9876543210", sure: true})).status, 200); assert.equal((await add({company: "Lotus", email: "a@gmail.com"})).status, 200); assert.equal((await add({company: "Rose", email: "b@gmail.com"})).status, 200);
+  const {body} = await call("/lead/import", {rows: [{company: "One Co", phone: "9000000001"}, {company: "Two Co", phone: "9000000001"}]}, {cookie}); assert.deepEqual([body.added, body.problems.length], [1, 1]);
+});
+
+test("results count each stage once, the money by kind of news, and follow-ups on time", async () => {
+  clock = Date.parse("2026-12-02T06:00:00Z"); await ingest([lead("Acme"), lead("Beta", {signals: ["Funding"]}), lead("Gamma")]); const a = await admin(await signIn()); await a("/settings", {logout: 0}); const priya = await person(a, "Priya", "staff", "3"), rows = (await call("/data", null, {cookie: priya})).body.rows, id = n => rows.find(r => r.company === n).id, go = (n, status, more) => call("/status", {id: id(n), status, ...more}, {cookie: priya});
+  clock = Date.parse("2026-12-20T06:00:00Z"); await go("Acme", "Contacted"); await go("Gamma", "Contacted"); await go("Gamma", ""); clock += 2 * 864e5; await go("Acme", "Quoted"); clock += 10 * 864e5; await go("Acme", "Won"); await call("/lead", {id: id("Acme"), set: {value: 500000}}, {cookie: priya}); await go("Beta", "Lost", {reason: "No budget now"});
+  const r = async p => (await call("/results?period=" + p, null, {cookie: priya})).body, all = await r("all"); assert.deepEqual(all.funnel.chosen, {added: 3, contacted: 1, replies: 1, meetings: 0, quotes: 1, orders: 1}); assert.deepEqual([all.signals[0].name, all.signals[0].value], ["New office", 500000]); assert.deepEqual(all.lost, [["No budget now", 1]]);
+  const p = all.owners.find(o => o.name === "Priya"); assert.deepEqual([p.done, p.onTime, p.won, p.value], [2, 1, 1, 500000]); const m = await r("month"); assert.deepEqual([m.funnel.chosen.added, m.funnel.chosen.orders, m.funnel.chosen.contacted], [0, 1, 0]);
+});
+
+test("employees come from the company's own site or an exact match in Wikidata, and the card gets a budget", async () => {
+  await ingest([lead("Acme", {signals: ["Milestone"], title: "Acme marks 25 years"}), lead("Stripe")]); const cookie = await signIn(), get = async n => (await call("/data", null, {cookie})).body.rows.find(r => r.company === n), page = t => new Response(t, {headers: {"Content-Type": "text/html"}}), at = (u, r) => Object.defineProperty(r, "url", {value: u});
+  answer = u => at(u, u.includes("robots.txt") ? new Response("", {status: 404}) : u.includes("wbsearch") ? Response.json({search: [{id: "Q1"}, {id: "Q2"}]}) : u.includes("wbget") ? Response.json({entities: {Q1: {id: "Q1", labels: {en: {value: "Stripe"}}, claims: {P1128: [{mainsnak: {datavalue: {value: {amount: "+2500"}}}, qualifiers: {P585: [{datavalue: {value: {time: "+2020-01-01"}}}]}}, {mainsnak: {datavalue: {value: {amount: "+8000"}}}, qualifiers: {P585: [{datavalue: {value: {time: "+2022-01-01"}}}]}}]}}, Q2: {id: "Q2", labels: {en: {value: "Striped Group"}}, claims: {P1128: []}}}}) : u.includes("acme.example") ? page("<title>Acme</title><p>We are 1,200+ employees.</p>") : page("<title>Stripe</title><p>Payments</p>"));
+  const one = await get("Acme"); assert.equal(one.offer.occasion, "Anniversary or milestone"); assert.deepEqual([one.offer.each.guess, one.offer.count], [true, 0]);
+  const f1 = await call("/find", {id: one.id, site: "acme.example"}, {cookie}); assert.equal(f1.status, 200, f1.body.error); let r = await get("Acme"); assert.equal(r.staff.count, 1200); assert.equal(r.offer.max, 1200 * 2000); await call("/find", {id: (await get("Stripe")).id, site: "stripe.example"}, {cookie}); r = await get("Stripe"); assert.deepEqual([r.staff.count, r.staff.year, r.staff.world, r.offer.count], [8000, 2022, true, 0]);
+  await call("/lead", {id: r.id, set: {staff: 40}}, {cookie}); assert.equal((await get("Stripe")).staff.count, 40);
+});
+
+test("the daily email goes to one address, and a wrong key changes nothing", async () => {
+  await ingest([lead("Acme", {sheet: {status: "New", phone: "98765 43210"}})]); const a = await admin(await signIn()), key = "re_" + "x".repeat(20); assert.equal((await a("/mail", {key: "abc", to: "a@b.in"})).status, 400);
+  answer = () => Response.json({message: "no"}, {status: 401}); assert.equal((await a("/mail", {key, to: "a@b.in"})).status, 400); assert.equal(store.get("mail"), null); answer = () => Response.json({id: "1"}); const s = await a("/mail", {key, to: "a@b.in", hour: 9}); assert.deepEqual(s.body.mail, {to: "a@b.in", hour: 9}); assert.equal(JSON.stringify(s.body).includes(key), false);
+  store.set("findAt", 0); clock = Date.parse("2026-12-26T03:30:00Z"); calls = []; await store.alarm(); await store.alarm(); assert.equal(calls.length, 1); assert.deepEqual(calls[0].body.to, ["a@b.in"]); assert.match(calls[0].body.text, /Acme/); assert.doesNotMatch(calls[0].body.text, /98765/);
+});
+
+test("activity and stages from before the audit log are kept", async () => {
+  await ingest([lead("Acme", {sheet: {status: "Won"}})]); store.sql.exec("DELETE FROM steps"); store.sql.exec("DELETE FROM audit"); store.sql.exec("INSERT INTO log(at, what) VALUES(5, 'Goal changed')"); store.set("moved", 0);
+  store = new Store(store.ctx, store.env); assert.deepEqual(store.all("SELECT kind, detail FROM audit").map(r => ({...r})), [{kind: "Settings", detail: "Goal changed"}]); assert.equal(store.all("SELECT status FROM steps")[0].status, "Won"); store = new Store(store.ctx, store.env); assert.equal(store.all("SELECT 1 FROM steps").length, 1);
 });

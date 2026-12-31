@@ -14,6 +14,7 @@ function keep() {
 }
 let timer;
 function change(kind, key, values) {
+  if (!can("events")) return tellAll("Your user type may not change this.");
   const old = team[kind][key] || {}, k = kind + "|" + key; if (team[kind][key] && (!unsent.has(k) || edits[k])) edits[k] = [...new Set([...(edits[k] || []), ...Object.keys(values)])];
   // Always newer than the copy it replaces, even if another computer's clock runs ahead.
   team[kind][key] = {...old, ...values, by: me, at: Math.max(Date.now(), (old.at || 0) + 1)};
@@ -96,6 +97,7 @@ function button(text, act) { const b = el("button", "", text); b.type = "button"
 function dated(label, value, set) { const [box, x] = field(label, "input", "", set); x.type = "date"; x.value = value || ""; return box }
 
 function teamPlan(e) {
+  if (!can("events")) return el("div", "team", "");
   const p = planOf(e), box = el("div", "team", ""), grid = el("div", "grid", ""), put = k => v => change("plans", e.name, {[k]: v});
   const [result] = field("Result", "select", p.result, put("result"), [["", "Not known yet"], ...RESULTS.map(r => [r, r])]);
   const [note, area] = field("Notes", "textarea", p.note, put("note")); area.maxLength = 900; note.classList.add("wide");
@@ -115,9 +117,9 @@ function personLine(p, again) {
   const hello = `Hi ${p.name.split(" ")[0]}, it was good to meet you${p.event ? " at " + p.event : ""}. When is a good time to talk this week?`;
   if (dial(p.phone)) { open("Call", "tel:+" + dial(p.phone)); open("WhatsApp", "https://wa.me/" + dial(p.phone) + "?text=" + encodeURIComponent(hello)) }
   if (/^[^\s@?&]+@[^\s@?&]+\.[^\s@?&]+$/.test(p.email || "")) open("Email", `mailto:${encodeURIComponent(p.email).replace("%40", "@")}?subject=${encodeURIComponent("Good to meet you" + (p.event ? " at " + p.event : ""))}&body=${encodeURIComponent(hello)}`);
-  if (!p.done) act.append(button("Done", () => { change("people", p.key, {done: true}); again() }));
+  if (!p.done) act.append(button("Mark as followed up", () => { change("people", p.key, {done: true}); again() }));
   act.append(button("Remind in a week", () => { change("people", p.key, {done: false, next: iso(add(today(), 7))}); again() }));
-  act.append(button("Remove", () => { change("people", p.key, {gone: true}); again() }));
+  act.append(button("Remove this person", () => { change("people", p.key, {gone: true}); again() }));
   if (p.company) act.append(button("Add to leads", () => addForm({company: p.company, name: p.name, role: p.role, phone: p.phone, email: p.email, note: p.note, source: p.event && "Met at " + p.event, city: events().find(e => e.name === p.event)?.city})));
   box.append(act, giftflow("person", p.key, {name: p.name, phone: p.phone, email: p.email, company: p.company, note: [p.role, p.event && "Met at " + p.event, p.note].filter(Boolean).join(". "), city: events().find(e => e.name === p.event)?.city})); return box;
 }
@@ -149,7 +151,7 @@ function teamReport() {
   const again = () => drawReport(), due = late(), plans = plansDue();
   parts.push(["To do today", [...due.map(p => personLine(p, again)),
     ...plans.map(([name, p]) => { const b = text("Event follow-up: " + name, p.owner && "Owner: " + p.owner, p.note), a = el("div", "acts", "");
-      a.append(button("Done", () => { change("plans", name, {follow: ""}); again() }), button("Remind in a week", () => { change("plans", name, {follow: iso(add(today(), 7))}); again() })); b.append(a); return b })]]);
+      a.append(button("Mark as followed up", () => { change("plans", name, {follow: ""}); again() }), button("Remind in a week", () => { change("plans", name, {follow: iso(add(today(), 7))}); again() })); b.append(a); return b })]]);
   if (!parts[0][1].length) parts[0][1] = [text("Nothing is due today.")];
   const coming = people().filter(p => !p.done && p.next && day(p.next) > today() && mine(p.owner)).sort((a, b) => a.next < b.next ? -1 : 1);
   parts.push(["Coming follow-ups", coming.slice(0, 15).map(p => personLine(p, again))]);
@@ -157,7 +159,7 @@ function teamReport() {
     const slow = met.filter(p => !p.done && p.next && day(p.next) < today()).length;
     return text([n, members().find(m => m.name === n)?.role.toLowerCase()].filter(Boolean).join(", "), `${own.filter(p => p.status !== "Skipped").length} events, ${met.length} people met, ${met.filter(p => p.done).length} followed up` + (slow ? `, ${slow} late` : "") + ".") })]);
   if (pipeline) {
-    parts.push(["Company pipeline", [text(Object.entries(pipeline.status).map(([s, n]) => `${s}: ${n}`).join(" · "))]]);
+    parts.push(["Company pipeline", [text(Object.entries(pipeline.status).map(([s, n]) => `${s === "To review" ? "New" : stageName(s)}: ${n}`).join(" · "))]]);
     parts.push(["Signals that bring replies", Object.entries(pipeline.signals).filter(([, s]) => s.tried >= 3).sort((a, b) => b[1].good / b[1].tried - a[1].good / a[1].tried)
       .map(([name, s]) => text(name, `${s.good} of ${s.tried} contacted companies replied or went further.`))]);
   }
@@ -183,9 +185,9 @@ $("teamForm").onsubmit = s => {
   $("teamName").value = ""; redraw(); $("teamName").focus();
 };
 $("rpWho").oninput = () => drawReport();
-$("rpPeople").onclick = () => download("people-met.csv", PEOPLE_COLS, people().map(p => ({...p, done: p.done ? "Yes" : "No"})));
+$("rpPeople").onclick = () => download("People met", "people-met.csv", PEOPLE_COLS, people().map(p => ({...p, done: p.done ? "Yes" : "No"})));
 $("rpCopy").onclick = async () => {
-  try { await navigator.clipboard.writeText(summary()); $("rpCopy").textContent = "Copied" } catch { $("rpCopy").textContent = "Could not copy" }
+  try { await api("/export", {what: "Short summary, copied", count: 1}); await navigator.clipboard.writeText(summary()); $("rpCopy").textContent = "Copied" } catch { $("rpCopy").textContent = "Could not copy" }
   setTimeout(() => { $("rpCopy").textContent = "Copy short summary" }, 2000);
 };
 keep();

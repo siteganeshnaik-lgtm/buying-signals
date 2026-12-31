@@ -7,7 +7,7 @@ const publicPhone = r => r.found?.phones?.[0]?.value || "", publicEmail = r => r
 function finder(r) {
   const box = el("div", "", ""), f = r.found, said = el("p", "", ""), form = el("form", "bar", ""), any = f && (f.people?.length || f.emails.length || f.phones.length); said.setAttribute("role", "status");
   const use = (text, set) => button(text, async () => { try { await saveLead(r, {set}); draw(); drawReport(); tellAll(`${r.company}: contact saved.`) } catch (x) { tellAll(x.status ? x.message : "The server could not be reached. Try again.") } });
-  const line = (text, x, set) => { const p = el("p", "pub", ""), a = link(host(x.url) + new URL(x.url).pathname.replace(/\/$/, ""), x.url); p.append(el("span", "", text), a, use("Use this", set)); return p };
+  const line = (text, x, set) => { const p = el("p", "pub", ""), a = link(host(x.url) + new URL(x.url).pathname.replace(/\/$/, ""), x.url); p.append(el("span", "", text), a, can("edit") ? use("Use this contact", set) : ""); return p };
   if (any) {
     box.append(el("p", "", `Public contacts on their website, read on ${short(new Date(f.at))}:`), ...(f.people || []).map(p => line(`${p.name}, ${p.role}`, p, {name: p.name, role: p.role})),
       ...f.emails.map(e => line(`${e.value} (${e.kind === "HR" ? "HR" : e.kind.toLowerCase()})`, e, {email: e.value})), ...f.phones.map(t => line(t.value, t, {phone: t.value})));
@@ -61,7 +61,7 @@ function drawPlaces() {
     const li = el("li", "", ""), acts = el("div", "acts", ""), go = (t, href) => { const a = el("a", "btn", t); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } acts.append(a) };
     li.append(el("div", "name", p.name), el("p", "soft", [p.kind, p.city, p.phone, p.email].filter(Boolean).join(" · ")));
     if (have.has(p.name.toLowerCase())) acts.append(el("span", "soft", "Already in your leads"));
-    else { const b = button("Add to leads", () => addForm({company: p.name, city: p.city, phone: p.phone, email: p.email, sector: sectorOf[p.kind], source: "Places list (OpenStreetMap)"})); b.className = "lead"; acts.append(b) }
+    else if (can("add")) { const b = button("Add to leads", () => addForm({company: p.name, city: p.city, phone: p.phone, email: p.email, site: p.site, sector: sectorOf[p.kind], source: "Places list (OpenStreetMap)"})); b.className = "lead"; acts.append(b) }
     if (dial(p.phone)) go("Call", "tel:+" + dial(p.phone)); if (p.site) go("Website", p.site);
     go("Find on LinkedIn", "https://www.linkedin.com/search/results/people/?" + new URLSearchParams({keywords: `${p.name} HR ${p.city}`.trim()})); go("Map", `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`);
     li.append(acts); return li;
@@ -73,7 +73,7 @@ for (const i of ["plQ", "plKind", "plCity", "plHas"]) $(i).oninput = () => { pla
 
 // ---- Bringing in a list of companies from a spreadsheet
 const COLUMNS = {company: "company|company name|organisation|organization|account|client|customer", name: "name|contact|contact name|contact person|person", role: "role|job title|designation|title|position", phone: "phone|mobile|whatsapp|phone number|mobile number|contact number", email: "email|e mail|email id|email address|mail",
-  linkedin: "linkedin|linkedin url|linkedin address", city: "city|location|place|town", sector: "type|sector", value: "value|order value|deal value", source: "source|how you found them", note: "note|notes|remarks|comments", owner: "owner|sales person"};
+  linkedin: "linkedin|linkedin url|linkedin address", city: "city|location|place|town", site: "website|web site|site|url|web address", staff: "employees|employee size|company size|staff|headcount|number of employees", sector: "type|sector", value: "value|order value|deal value", source: "source|how you found them", note: "note|notes|remarks|comments", owner: "owner|sales person"};
 /** Read CSV text, with quotes and either commas, semicolons or tabs. */
 function readCsv(text) {
   text = text.replace(/^\ufeff/, ""); const first = text.split("\n")[0], cut = [",", ";", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0], rows = [[""]]; let quoted = false;
@@ -85,9 +85,9 @@ function readCsv(text) {
   return rows.map(r => r.map(x => x.trim())).filter(r => r.some(Boolean));
 }
 function importForm() {
-  const card = el("form", "card", ""), [fileBox, file] = field("Spreadsheet file (CSV)", "input", "", () => {}), said = el("p", "", ""), go = el("button", "main", "Import"), acts = el("div", "acts", ""); let ready = [];
-  file.type = "file"; file.accept = ".csv,text/csv"; go.disabled = true; said.setAttribute("role", "status"); acts.append(go, button("Cancel", () => $("addBox").replaceChildren()));
-  card.append(el("h2", "", "Import a list"), el("p", "soft", "In Excel choose Save as, CSV. In Google Sheets choose File, Download, CSV. The first row must hold headings. Only Company is needed. Contact name, Job title, Phone, Email, City, Order value, Notes, Source and Owner are read too. Nothing already in the app is replaced."), fileBox, said, acts);
+  const card = el("form", "card", ""), [fileBox, file] = field("Spreadsheet file (CSV)", "input", "", () => {}), said = el("p", "", ""), go = el("button", "main", "Import this list"), acts = el("div", "acts", ""); let ready = [];
+  file.type = "file"; file.accept = ".csv,text/csv"; go.disabled = true; said.setAttribute("role", "status"); acts.append(go, button("Close without importing", () => $("addBox").replaceChildren()));
+  card.append(el("h2", "", "Import a list"), el("p", "soft", "In Excel choose Save as, CSV. In Google Sheets choose File, Download, CSV. The first row must hold headings. Only Company is needed. Contact name, Job title, Phone, Email, Website, City, Employees, Order value, Notes, Source and Owner are read too. Nothing already in the app is replaced."), fileBox, said, acts);
   file.onchange = async () => {
     ready = []; go.disabled = true; const f = file.files[0]; if (!f) return; if (/\.xlsx?$/i.test(f.name)) { said.textContent = "That is an Excel file. Save it as CSV first, then choose it here."; return } if (f.size > 3e6) { said.textContent = "That file is too large. Split it into parts of about 5,000 rows."; return }
     const [head = [], ...rows] = readCsv(await f.text()), at = {}; head.forEach((h, i) => { const k = Object.keys(COLUMNS).find(k => COLUMNS[k].split("|").includes(h.toLowerCase().replace(/[^a-z]+/g, " ").trim())); if (k && !(k in at)) at[k] = i });
@@ -100,7 +100,7 @@ function importForm() {
     try {
       for (; done < ready.length; done += 100) { said.textContent = `Importing… ${done} of ${ready.length}`; const a = await api("/lead/import", {rows: ready.slice(done, done + 100), by: me}); added += a.added; existed += a.existed; problems.push(...a.problems) }
       await load(); $("addBox").replaceChildren(); draw(); drawReport(); tellAll(`${added} added, ${existed} were already there.` + (problems.length ? ` ${problems.length} could not be added. The first: ${problems[0]}` : ""));
-    } catch (x) { said.textContent = `Stopped after ${added + existed} of ${ready.length}. ${x.status ? x.message : "The server could not be reached."} Press Import to try again. Nothing is added twice.`; go.disabled = file.disabled = false }
+    } catch (x) { said.textContent = `Stopped after ${added + existed} of ${ready.length}. ${x.status ? x.message : "The server could not be reached."} Press “Import this list” to try again. Nothing is added twice.`; go.disabled = file.disabled = false }
   };
   $("addBox").replaceChildren(card); file.focus();
 }
