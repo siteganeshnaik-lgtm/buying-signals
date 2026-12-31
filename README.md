@@ -30,6 +30,14 @@ Settings creates keys and connections, and shows examples.
 
 **GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Add to CRM" button, which asks for a name and phone number because GiftFlow needs them. Nothing is sent by itself.
 
+## WhatsApp
+`worker/whatsapp.js` sends and receives through the official WhatsApp API. It is off until the admin types the details in Settings, under Connections. They stay on the server.
+- **From Meta:** phone number ID, business account ID, a permanent token and the app secret. Settings then shows the callback URL and verify token for Meta. Every call from Meta must carry a right `X-Hub-Signature-256`.
+- **From another provider:** a sending address, a header with the key, and the shape of the message as JSON with `{to}`, `{text}`, `{template}`, `{language}` and `{values}`. Without a shape, Meta's own form is sent. The provider's webhook goes to the address that Settings shows, in Meta's form or as `{"from", "text", "name", "id"}`.
+- **Rules it keeps:** free text only within 24 hours after the person last wrote, approved templates otherwise, a first message only to someone who agreed, and nothing to someone who wrote STOP or is on the do-not-contact list.
+- **In the app:** the Messages page appears once WhatsApp is connected. A reply moves its lead from Contacted to Replied. Photos, files and voice messages are shown as a word only.
+- **For other systems:** `GET` and `POST /api/v1/messages`, and the webhooks `message.received` and `message.sent`. A key needs its own right to send, because messages can cost money.
+
 ## Today, ranking and the AI helper
 - **Today** (`web/today.js`) lists whom to contact now, gifting dates with the day to start, how far the team has come with each type of organisation, and the biggest gaps. Festival dates are typed in up to New Year 2028, so extend `DATES` during 2027.
 - **Score:** one number from 0 to 100 with its reasons, worked out in `worker/insight.js`: the kind of news, how fresh it is, the number of openings, size, time before opening, and a known contact. Hot is 70 or more, Warm 45 or more, and the rest is Cold. News older than 60 days never counts as Hot or Warm. The order of the list also learns from the team's own results after five tries. `signals.py` sends the same score to the Google Sheet, without the points for a known contact.

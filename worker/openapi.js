@@ -21,6 +21,10 @@ export const openapi = origin => ({
         enum: ["To review", "Contacted", "Replied", "Meeting", "Quoted", "Won", "Lost", "Skipped"]}, loss_reason: str}}}}}, responses: {200: {description: "The changed company", content: lead}, 403: {description: "The key can only read"}}}},
     "/events": read("List upcoming events", [query("city", "Such as Bengaluru"), query("status", "To decide, Going, Contacted or Skipped"), query("include_past", "true to add past events", bool)]),
     "/people": read("List people met at events. The key must be allowed to read contact details", [since]),
+    "/messages": {...read("List WhatsApp messages in both directions, most recently changed first. The key must be allowed to read contact details", [since, query("phone", "Such as 919876543210"), query("lead_id", "Messages of one company"), query("direction", "in or out")]),
+      post: {summary: "Send a WhatsApp message. The key must be allowed to send. A free text is accepted for 24 hours after the person last wrote. After that send an approved template", requestBody: {required: true, content: {"application/json": {schema: {type: "object", properties: {to: {type: "string", description: "Phone number. Not needed with lead_id"}, lead_id: str, text: str,
+        template: {type: "string", description: "Name of an approved template"}, language: {type: "string", description: "Such as en"}, values: {type: "array", items: str, description: "One value for each blank of the template"}, agreed: {type: "boolean", description: "true if this person agreed to get WhatsApp messages from you. Needed when they have never written"}}}}}},
+        responses: {201: {description: "The message that was sent"}, 400: {description: "Something is missing"}, 403: {description: "The key may not send"}, 409: {description: "WhatsApp's rules do not allow it now"}, 502: {description: "WhatsApp did not take it"}}}},
   },
   components: {securitySchemes: {key: {type: "apiKey", in: "header", name: "X-API-Key"}, bearer: {type: "http", scheme: "bearer"}}, schemas: {Lead: {type: "object", properties: LEAD}}},
 });

@@ -113,6 +113,8 @@ async function look() {
       Object.assign(r, n); stale = true;   // the same object, because an open form may be using it
     }
     if (c.updated !== data.updated || c.total !== data.rows.length) { await load(); stale = true }
+    if (c.wa !== !!data.wa && can("chat") && can("contacts")) { await load(); showRights(); stale = true }
+    if (c.chats?.length) newChats(c.chats);
     if (c.team !== teamAt) { teamAt = c.team; sync() }
   } catch {}
   looking = false;
@@ -231,6 +233,7 @@ const sentAsk = (r, question = "Did you send it?") => marks[id(r)] || !can("stat
 function sendButtons(r, text) {
   const out = [], go = (label, href) => { const a = el("a", "", label); a.href = href(); a.target = "_blank"; a.rel = "noreferrer"; a.onclick = () => { a.href = href(); seen(r, label.includes("email") ? "email" : "whatsapp"); sentAsk(r) }; out.push(a) }, mail = (r.sheet?.email || publicEmail(r)).match(/^[^\s@?&]+@[^\s@?&]+$/)?.[0] || "";
   go(dial(r.sheet?.phone) ? "Open in WhatsApp" : "Open in WhatsApp and choose a contact", () => `https://wa.me/${dial(r.sheet?.phone)}?text=${encodeURIComponent(text().replace(/^\s*subject\s*:.*\n+/i, ""))}`);
+  if (data.wa && r.id && dial(r.sheet?.phone)) out.push(button("Send from the app", () => openChat(dial(r.sheet.phone), text().replace(/^\s*subject\s*:.*\n+/i, ""), r)));
   go("Open in email", () => { const m = /^\s*subject\s*:\s*(.+)\n+([\s\S]*)$/i.exec(text()); return `mailto:${encodeURIComponent(mail).replace("%40", "@")}?subject=${encodeURIComponent(m ? m[1].trim() : "A gifting idea for " + r.company)}&body=${encodeURIComponent(m ? m[2] : text())}` });
   return out;
 }
@@ -283,6 +286,7 @@ function lead(r, where) {
   const acts = el("div", "acts", ""), go = (text, href, how) => { const a = el("a", "btn", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } a.addEventListener("click", () => { seen(r, how); if (how === "call") sentAsk(r, "Did you speak to them?"); else if (how !== "linkedin") sentAsk(r) }); acts.append(a) };
   if (phone) go(sheet.phone ? "Call" : "Call their office", "tel:" + (dial(phone) ? "+" + dial(phone) : phone), "call");
   if (dial(sheet.phone)) go("WhatsApp", "https://wa.me/" + dial(sheet.phone), "whatsapp");
+  if (r.id && dial(sheet.phone) && data.wa) acts.append(chatButton(r));
   if (/^[^\s@]+@[^\s@]+$/.test(mail)) go(sheet.email ? "Email" : "Email " + mail.split("@")[0] + "@", "mailto:" + encodeURIComponent(mail).replace("%40", "@"), "email");
   if ((sheet.person || "").startsWith("https://")) go("Contact on LinkedIn", sheet.person, "linkedin");
   else if ((r.find_contact || "").startsWith("https://")) go("Find on LinkedIn", r.find_contact, "linkedin");
@@ -513,12 +517,13 @@ function drawEvents(now) {
   $("evSources").textContent = data.events.sources ? "Sources checked: " + data.events.sources.join(", ") + "." : "";
   $("evMeta").textContent = `${rows.length} ${$("evSt").value === "after" ? "past" : "upcoming"} ${rows.length === 1 ? "event" : "events"}. Dates last checked ${day(data.events.checked).toLocaleDateString("en-IN", {day: "numeric", month: "long", year: "numeric"})}. New events are added every 3 days.`;
 }
-const TABS = {today: "tabToday", signals: "tabSignals", places: "tabSignals", events: "tabEvents", report: "tabReport", settings: "tabSettings"};
+const TABS = {today: "tabToday", signals: "tabSignals", places: "tabSignals", chats: "tabChats", events: "tabEvents", report: "tabReport", settings: "tabSettings"};
 function show(tab) {
-  if (!TABS[tab] || (tab === "report" && !can("report"))) tab = "today";
+  if (!TABS[tab] || (tab === "report" && !can("report")) || (tab === "chats" && !data.wa)) tab = "today";
   if ($(tab).hidden) { $("said").hidden = true; scrollTo(0, 0) }
   for (const [t, b] of Object.entries(TABS)) { $(t).hidden = t !== tab; $(b).ariaPressed = String(b === TABS[tab]) }
   if (tab === "places") openPlaces();
+  if (tab === "chats") drawChats();
   if (tab === "report") { if (later.report) drawReport(); drawReportTab() }
   if (tab === "events" && later.events) drawEvents();
   if (tab === "settings") drawSettings();
@@ -609,6 +614,7 @@ function signedAs(m) { logoutAfter = m.logout; signedName = m.name || ""; if (si
 /** Hide what this person may not use. */
 function showRights() {
   for (const [i, right] of [["addLead", "add"], ["csv", "export"], ["evCsv", "export"], ["rpMenu", "export"], ["tdShare", "export"], ["tabReport", "report"], ["askForm", "ai"], ["askTry", "ai"], ["rpTeam", "events"]]) $(i).hidden = !can(right);
+  $("tabChats").hidden = !data.wa; countChats();
   $("toCrm").hidden = !(can("export") && can("crm") && data.crm);
 }
 async function start() {
@@ -655,6 +661,7 @@ $("tabToday").onclick = () => show("today");
 $("focus").lastChild.onclick = () => { only = null; if (!$("st").value) $("st").value = "open"; draw() };
 $("tabSignals").onclick = () => show("signals");
 $("tabEvents").onclick = () => show("events");
+$("tabChats").onclick = () => show("chats");
 $("tabReport").onclick = () => show("report");
 $("tabSettings").onclick = () => show("settings");
 /** The chosen filters in words, for the audit log. */

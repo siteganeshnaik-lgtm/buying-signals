@@ -5,6 +5,7 @@ import { openapi } from "./openapi.js";
 import { rate, estimate, base, pageTitle, usefulLinks, readContacts, readPeople, readStaff, allowed, important } from "./insight.js";
 import { TYPES, SHARED, EVERY, typeOf, rights } from "./access.js";
 import { results } from "./results.js";
+import * as wa from "./whatsapp.js";
 
 export default {
   async fetch(request, env) {
@@ -17,7 +18,7 @@ const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const STATUSES = ["To review", "Contacted", "Replied", "Meeting", "Quoted", "Won", "Lost", "Skipped"];
 const ACTIVE = ["Contacted", "Replied", "Meeting", "Quoted"];
 const LOGOUT = [0, 15, 30, 60, 240, 480, 1440, 10080, 43200];   // minutes without use; 0 is never
-const HOOK_EVENTS = ["lead.created", "lead.status_changed", "person.saved"];
+const HOOK_EVENTS = ["lead.created", "lead.status_changed", "person.saved", "message.received", "message.sent"];
 const RETRY = [1, 5, 30, 120, 720];                             // minutes between tries of a webhook
 const KINDS = ["plans", "people", "members"];
 // Tried in this order. All run inside Cloudflare, on its free daily allowance.
@@ -60,7 +61,7 @@ const cellText = v => { const s = Array.isArray(v) ? v.join(", ") : String(v ?? 
 const BLOCKED = "This is on the do-not-contact list, so it cannot be saved or sent. The admin can change the list in Settings.";
 const LETTER = {Hot: "A", Warm: "B", Cold: "C"};
 const NEXT = {Contacted: 3, Replied: 2, Meeting: 3, Quoted: 3};   // days to the follow-up that a new stage sets by itself
-const SEEN = {details: "Opened the details", call: "Pressed Call", whatsapp: "Opened WhatsApp", email: "Opened an email", linkedin: "Opened LinkedIn", copy: "Copied a message"};
+const SEEN = {details: "Opened the details", call: "Pressed Call", whatsapp: "Opened WhatsApp", email: "Opened an email", linkedin: "Opened LinkedIn", copy: "Copied a message", chat: "Opened the WhatsApp conversation"};
 const FIELDS = {name: "contact name", role: "job title", phone: "phone", email: "email", linkedin: "LinkedIn", owner: "owner", site: "website", value: "order value", stock: "kits held", low: "warning level", staff: "employees"};
 const SHARED_MAIL = /^(gmail|yahoo|outlook|hotmail|rediffmail|icloud|live|proton|protonmail|zoho|ymail|aol)\./;
 const hostOf = v => base(text(v).replace(/^https?:\/\//i, "").replace(/[/?#].*$/, ""));
@@ -69,9 +70,9 @@ class Refused extends Error { constructor(status, message, extra = {}) { super(m
 export class Store extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.calls = new Map(); this.pulse = null;
+    this.calls = new Map(); this.early = new Map(); this.pulse = null;
     // The app asks "anything new?" all day. The answer is kept in memory until something is written, because Cloudflare counts every row read.
-    this.sql = {exec: (q, ...a) => { if (!/^\s*SELECT/i.test(q) && /\b(leads|own|found|team|history|kv)\b/.test(q)) this.pulse = null; return ctx.storage.sql.exec(q, ...a) }};
+    this.sql = {exec: (q, ...a) => { if (!/^\s*SELECT/i.test(q) && /\b(leads|own|found|team|history|kv|chats)\b/.test(q)) this.pulse = null; return ctx.storage.sql.exec(q, ...a) }};
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS leads(id TEXT PRIMARY KEY, data TEXT, sheet TEXT, status TEXT, status_at INTEGER, follow TEXT, pending INTEGER, live INTEGER, first INTEGER, changed INTEGER);
@@ -97,7 +98,8 @@ export class Store extends DurableObject {
       CREATE INDEX IF NOT EXISTS steps_id ON steps(id);
       CREATE TABLE IF NOT EXISTS done(id TEXT, who TEXT, due TEXT, at INTEGER);
       CREATE TABLE IF NOT EXISTS hot(id TEXT PRIMARY KEY, at INTEGER);
-      CREATE TABLE IF NOT EXISTS tries(who TEXT, at INTEGER);`);
+      CREATE TABLE IF NOT EXISTS tries(who TEXT, at INTEGER);${wa.TABLES}`);
+    if (this.get("sendKeys") !== 1) { this.sql.exec("ALTER TABLE keys ADD COLUMN send INTEGER DEFAULT 0"); this.set("sendKeys", 1) }
     this.views = new Map();
     // Activity written before the audit log existed, and the stage each company had then.
     if (this.get("moved") !== 1) {
@@ -107,6 +109,9 @@ export class Store extends DurableObject {
     }
   }
 
+  no(status, message, extra) { throw new Refused(status, message, extra) }
+  drop(k) { this.sql.exec("DELETE FROM kv WHERE k = ?", k) }
+  phoneOf(id) { return withOwn(JSON.parse(this.all("SELECT sheet FROM leads WHERE id = ?", id)[0]?.sheet || "{}"), this.own(id)).phone || "" }
   all(q, ...a) { return this.sql.exec(q, ...a).toArray() }
   get(k, other = null) { const [r] = this.all("SELECT v FROM kv WHERE k = ?", k); return r ? JSON.parse(r.v) : other }
   set(k, v) { this.sql.exec("INSERT OR REPLACE INTO kv VALUES(?, ?)", k, JSON.stringify(v)) }
@@ -142,6 +147,7 @@ export class Store extends DurableObject {
     try {
       if (path === "/v1/openapi.json") return json(openapi(url.origin));
       if (path.startsWith("/v1/")) return await this.api(request, url, path.slice(3));
+      if (path.startsWith("/whatsapp/")) return await wa.hook(this, request, url, path.slice(10));
       if (way === "POST /ingest") return await this.ingest(request);
       // The app's own calls. Another site cannot make them with this browser's sign-in.
       if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) throw new Refused(403, "This call must come from the app.");
@@ -160,6 +166,8 @@ export class Store extends DurableObject {
         "GET /summary": () => { this.need(me, "export"); this.audit(me, "Exported", "The day's list, to share"); return json({text: this.reportText(me)}) },
         "POST /find": async () => { const b = await id(); this.need(me, "contacts", "edit"); const l = this.lead_(me, b.id), a = await this.find(b); this.audit(me, "Viewed", "Looked for public contacts", l); return json(a) },
         "POST /block": async () => { const b = await id(); this.need(me, "remove"); if (b.id) this.lead_(me, b.id); return json(await this.block(b, me)) },
+        "GET /chat": () => json(wa.read(this, url.searchParams.get("phone"), me)), "POST /chat": async () => json(await wa.send(this, await id(), me)),
+        "POST /chat/link": async () => json(wa.link(this, await id(), me)), "POST /chat/resume": async () => json(wa.resumeChat(this, (await id()).phone, me)),
         "POST /follow": async () => { const b = await id(); this.need(me, "status"); this.lead_(me, b.id); return json(this.followOn(b, me)) },
         "POST /team": async () => json(await this.team(await id(), me.staff?.name, me)),
         "POST /write": async () => { const b = await id(); this.need(me, "ai"); this.lead_(me, b.id); return json(await this.write(b)) }, "POST /ask": async () => { this.need(me, "ai"); return json(await this.ask(await id(), me)) },
@@ -283,6 +291,7 @@ export class Store extends DurableObject {
     if (drop) own.notes = own.notes.filter(n => n.at !== drop);
     own.notes = own.notes.slice(0, 200);
     this.sql.exec("INSERT OR REPLACE INTO own VALUES(?, ?)", l.id, JSON.stringify(own)); this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", now, l.id);
+    if (own.phone && own.phone !== before.phone) wa.adopt(this, l.id, own.phone);
     this.forSheet(l.id, this.sheetFields(own, set && typeof set === "object" ? Object.keys(set) : []));
     const what = moved.filter(k => k !== "owner").map(k => FIELDS[k]);
     if (moved.includes("owner")) this.audit(me, "Assigned", own.owner ? `Owner is now ${own.owner}` : "Owner taken away", l);
@@ -353,16 +362,16 @@ export class Store extends DurableObject {
   mineOnly(me, rows) { return this.can(me, "all") ? rows : rows.filter(r => me.name && r.own.owner === me.name) }
   data(me) {
     const rows = this.shown(me), goal = this.get("goal"), sheet = this.get("sheet");
-    return {at: Date.now(), stopped: {...this.stopped(), marks: this.all("SELECT hash FROM blocked").map(b => b.hash)}, goal: goal && !this.can(me, "money") ? {...goal, value: 0} : goal, templates: this.get("templates", {}), kitSet: !!this.get("kit"), crm: !!this.all("SELECT 1 FROM hooks WHERE paused = 0 LIMIT 1").length, access: this.access(me), market: this.market(me), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), sheet: sheet && this.can(me, "contacts") && this.can(me, "all") ? {open: sheet.open} : null, sheetMissed: this.get("sheetMissed", false),
+    return {at: Date.now(), stopped: {...this.stopped(), marks: this.all("SELECT hash FROM blocked").map(b => b.hash)}, goal: goal && !this.can(me, "money") ? {...goal, value: 0} : goal, templates: this.get("templates", {}), kitSet: !!this.get("kit"), crm: !!this.all("SELECT 1 FROM hooks WHERE paused = 0 LIMIT 1").length, access: this.access(me), market: this.market(me), updated: this.get("updated"), failed: this.get("failed", 0), rows, events: this.get("events"), wa: wa.state(this, me), sheet: sheet && this.can(me, "contacts") && this.can(me, "all") ? {open: sheet.open} : null, sheetMissed: this.get("sheetMissed", false),
       giftflow: this.get("giftflow") ? Object.fromEntries(this.all("SELECT kind, id, at FROM handed").map(h => [h.kind + "|" + h.id, h.at])) : null};
   }
 
   /** What colleagues changed since the last look. The app asks every few seconds, so this reads only what is new. */
   access(me) { return [...me.rights].sort().join() + "|" + me.name }
   changes(since, me) {
-    const at = Date.now(), p = this.pulse ||= {last: this.all("SELECT max(changed) m FROM leads")[0].m || 0, updated: this.get("updated"), team: this.all("SELECT max(at) m FROM team")[0].m || 0, total: this.all("SELECT count(*) n FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own))")[0].n};
+    const at = Date.now(), p = this.pulse ||= {last: this.all("SELECT max(changed) m FROM leads")[0].m || 0, updated: this.get("updated"), team: this.all("SELECT max(at) m FROM team")[0].m || 0, wa: !!this.get("wa"), chat: this.all("SELECT max(changed) m FROM chats")[0].m || 0, total: this.all("SELECT count(*) n FROM leads WHERE live > 0 OR status NOT IN ('', 'Skipped') OR (status = '' AND id IN (SELECT id FROM own))")[0].n};
     const all = this.can(me, "all"), total = all ? p.total : (p.of ||= {})[me.name] ??= this.shown(me).length, rows = p.last >= since ? this.shown(null, " AND changed >= ?", since) : [], mine = this.mineOnly(me, rows);
-    return {at, total, updated: p.updated, team: p.team, access: this.access(me), rows: mine.map(r => this.veil(me, r)), gone: all ? [] : rows.filter(r => !mine.includes(r)).map(r => r.id)};
+    return {at, total, chats: p.chat >= since ? wa.list(this, me, since) : [], wa: p.wa, updated: p.updated, team: p.team, access: this.access(me), rows: mine.map(r => this.veil(me, r)), gone: all ? [] : rows.filter(r => !mine.includes(r)).map(r => r.id)};
   }
 
   async mark({id, status, was, reason}, me = null) {
@@ -626,6 +635,7 @@ export class Store extends DurableObject {
       if (touched) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", now, x.id);
     }
     for (const p of this.all("SELECT key, data FROM team WHERE kind = 'people'")) { const d = JSON.parse(p.data); if (!d.gone && await this.isBlocked(d)) this.forget(p.key, d) }
+    await wa.forget(this);
     // Messages to a CRM that are still waiting may hold the details.
     for (const o of this.all("SELECT id, body FROM outbox")) { const m = JSON.parse(o.body); if (m.status !== "Skipped" && await this.isBlocked({name: m.contact_name || m.name, company: m.company, email: m.email, phone: m.phone, linkedin: m.contact_linkedin})) this.sql.exec("DELETE FROM outbox WHERE id = ?", o.id) }
     this.audit(me, "Deleted", gone.size ? "Company removed and put on the do-not-contact list" : "Contact deleted and put on the do-not-contact list", l || {id: "", company: ""}); return {ok: true, removed: gone.size};
@@ -713,9 +723,10 @@ export class Store extends DurableObject {
   }
 
   /** Someone opened a company's details or pressed one of its contact buttons. */
-  seen({id, how}, me) {
-    if (!Object.hasOwn(SEEN, how)) throw new Refused(400, "Unknown action."); const l = this.lead_(me, id), key = [me.actor, l.id, how].join("|"), now = Date.now();
-    if (now - (this.views.get(key) || 0) > 30 * MIN) { if (this.views.size > 5000) this.views.clear(); this.views.set(key, now); this.audit(me, how === "details" ? "Viewed" : "Contacted", SEEN[how], l) }
+  seen({id, how}, me) { if (!Object.hasOwn(SEEN, how)) throw new Refused(400, "Unknown action."); this.lead_(me, id); return this.view(me, id, how) }
+  view(me, id, how) {
+    const [l] = this.all("SELECT * FROM leads WHERE id = ?", id); if (!l) return {ok: true}; const key = [me.actor, l.id, how].join("|"), now = Date.now();
+    if (now - (this.views.get(key) || 0) > 30 * MIN) { if (this.views.size > 5000) this.views.clear(); this.views.set(key, now); this.audit(me, ["details", "chat"].includes(how) ? "Viewed" : "Contacted", SEEN[how], l) }
     return {ok: true};
   }
   /** Asked before a list is downloaded, so that every download is in the log. With "crm" the same list goes to the connected CRMs. */
@@ -789,6 +800,7 @@ export class Store extends DurableObject {
       this.sql.exec("DELETE FROM guess WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM own WHERE id NOT IN (SELECT id FROM leads)");
       this.sql.exec("DELETE FROM dates WHERE id NOT IN (SELECT id FROM leads)");
+      this.sql.exec("DELETE FROM msgs WHERE at < ?", now - 730 * DAY); this.sql.exec("DELETE FROM chats WHERE last < ? AND last > 0 AND stopped = 0", now - 730 * DAY);
       this.sql.exec("DELETE FROM sessions WHERE seen < ?", now - 180 * DAY);
       this.set("updated", sent.updated); this.set("failed", sent.failed || 0);
       if (sent.events) this.set("events", sent.events);
@@ -810,10 +822,10 @@ export class Store extends DurableObject {
 
   // ---- Admin settings
   async admin(me, way, request) {
-    if (way === "GET /admin") return json(this.adminState(me));
+    if (way === "GET /admin") return json(this.adminState(me, new URL(request.url).origin));
     if (way === "GET /admin/backup") {
       this.audit(me, "Exported", "Full backup");
-      return json({saved: new Date().toISOString(), leads: this.all("SELECT * FROM leads").map(l => this.lead(l, true)), team: (await this.team({})).team, events: this.get("events"), settings: this.settings(), types: this.types(), stages: this.all("SELECT * FROM steps"), audit: this.all("SELECT * FROM audit ORDER BY id DESC LIMIT 20000")}, 200,
+      return json({saved: new Date().toISOString(), leads: this.all("SELECT * FROM leads").map(l => this.lead(l, true)), team: (await this.team({})).team, events: this.get("events"), settings: this.settings(), types: this.types(), messages: wa.records(this, 0), stages: this.all("SELECT * FROM steps"), audit: this.all("SELECT * FROM audit ORDER BY id DESC LIMIT 20000")}, 200,
         {"Content-Disposition": `attachment; filename="buying-signals-backup-${isoDay(Date.now())}.json"`});
     }
     if (request.method !== "POST") throw new Refused(404, "Not found.");
@@ -874,6 +886,7 @@ export class Store extends DurableObject {
         const out = {}; for (const [k, v] of Object.entries(b.templates && typeof b.templates === "object" ? b.templates : {}).slice(0, 20)) if (text(v, 1500)) out[text(k, 60)] = text(v, 1500);
         this.set("templates", out); this.note("Message templates changed", me); break;
       }
+      case "POST /admin/whatsapp": if (b.test) await wa.report(this); else await wa.save(this, b, me, new URL(request.url).origin, u => this.outside(u, request)); break;
       case "POST /admin/mail": {
         if (b.off) { this.sql.exec("DELETE FROM kv WHERE k = 'mail'"); this.note("Daily email switched off", me); break }
         const now = this.get("mail"); if (b.test) { if (!now) throw new Refused(409, "Connect the email first."); await this.sendMail(now); break }
@@ -935,7 +948,7 @@ export class Store extends DurableObject {
       case "POST /admin/keys/add": {
         const name = text(b.name, 60); if (!name) throw new Refused(400, "Give the key a name, for example the CRM it is for.");
         const key = "bsk_" + random(24); extra.key = key;
-        this.sql.exec("INSERT INTO keys VALUES(?, ?, ?, ?, ?, ?, ?, 0)", random(6), name, await sha(key), key.slice(-4), b.private ? 1 : 0, b.write ? 1 : 0, Date.now());
+        this.sql.exec("INSERT INTO keys(id, name, hash, hint, private, write, made, used, send) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?)", random(6), name, await sha(key), key.slice(-4), b.private || b.send ? 1 : 0, b.write ? 1 : 0, Date.now(), b.send ? 1 : 0);
         this.note(`API key "${name}" created`, me); break;
       }
       case "POST /admin/keys/remove": {
@@ -943,7 +956,7 @@ export class Store extends DurableObject {
       }
       case "POST /admin/hooks/add": {
         const name = text(b.name, 60), url = text(b.url, 1000), events = HOOK_EVENTS.filter(e => b.events?.includes?.(e)), auth = text(b.auth, 1000);
-        let ok; try { const u = new URL(url); ok = u.protocol === "https:" && !u.username && u.hostname.includes(".") && !/^[\d.]+$|^\[/.test(u.hostname) && u.origin !== new URL(request.url).origin } catch {}
+        const ok = this.outside(url, request);
         if (!name) throw new Refused(400, "Give the connection a name, for example the CRM it is for.");
         if (!ok) throw new Refused(400, "The address must start with https:// and be a full web address.");
         if (!events.length) throw new Refused(400, "Choose at least one thing to send.");
@@ -966,8 +979,10 @@ export class Store extends DurableObject {
       case "POST /admin/hooks/retry": this.sql.exec("UPDATE outbox SET due = ?, tries = 0 WHERE hook = ?", Date.now(), hook.id); await this.wake(); break;
       default: throw new Refused(404, "Not found.");
     }
-    return json({ok: true, ...this.adminState(me), ...extra});
+    return json({ok: true, ...this.adminState(me, new URL(request.url).origin), ...extra});
   }
+  /** A full https address of another system. */
+  outside(url, request) { try { const u = new URL(url); return u.protocol === "https:" && !u.username && u.hostname.includes(".") && !/^[\d.]+$|^\[/.test(u.hostname) && u.origin !== new URL(request.url).origin } catch { return false } }
   person_(id) { const [p] = this.all("SELECT * FROM staff WHERE id = ?", text(id)); if (!p) throw new Refused(404, "That sign-in no longer exists."); return p }
   /** The order of the user types is the hierarchy: without the admin password a person manages only types below their own, with no right they lack. */
   below(me, type, person) {
@@ -979,17 +994,17 @@ export class Store extends DurableObject {
     if (!r.ok) throw new Refused(400, r.status === 401 ? "Resend does not know that key. Copy it again." : r.status === 403 ? "Resend sends only to the address of your own Resend account until you add a domain there. Use that address." : "Resend answered: " + text(a.message));
   }
   signOutStaff(id) { this.sql.exec("DELETE FROM sessions WHERE hash IN (SELECT hash FROM whose WHERE staff = ?)", id); this.sql.exec("DELETE FROM whose WHERE staff = ?", id) }
-  adminState(me) {
+  adminState(me, origin) {
     const types = this.types(), own = this.get("own rights", {}), at = id => types.findIndex(t => t.id === id);
     const people = this.all("SELECT s.id, s.name, s.role, s.made, (SELECT max(x.seen) FROM sessions x JOIN whose w ON w.hash = x.hash WHERE w.staff = s.id) seen FROM staff s ORDER BY s.name").map(p => { const t = typeOf(types, p.role); return {...p, role: t.name, type: t.id, rights: [...rights(t, own[p.id])], own: Object.keys(own[p.id] || {}).length} });
     const access = {every: EVERY, types, shared: {...SHARED, ...this.get("shared", {})}};
     if (!me.admin) { const may = t => at(t.id) > at(me.type.id) && t.rights.every(r => me.rights.has(r)); return {limited: true, ...access, types: types.filter(may), staff: people.filter(p => at(p.type) > at(me.type.id) && p.rights.every(r => me.rights.has(r)))} }
     const whose = Object.fromEntries(this.all("SELECT w.hash, s.name FROM whose w JOIN staff s ON s.id = w.staff").map(w => [w.hash, w.name]));
     return {
-      ...access, staff: people, templates: this.get("templates", {}), mail: this.get("mail") && {to: this.get("mail").to, hour: this.get("mail").hour},
+      ...access, staff: people, whatsapp: wa.shown(this, origin), templates: this.get("templates", {}), mail: this.get("mail") && {to: this.get("mail").to, hour: this.get("mail").hour},
       about: this.get("about", ""), goal: this.get("goal"), kit: this.get("kit"), report: this.get("report") && {to: this.get("report").to, hour: this.get("report").hour ?? 8}, stopped: this.stopped(), blocked: this.all("SELECT count(*) n FROM blocked")[0].n, extraAI: this.get("extraAI") && EXTRA[this.get("extraAI").provider].name, settings: this.settings(), choices: LOGOUT, updated: this.get("updated"), sheet: !!this.get("sheet"), giftflow: this.get("giftflow") && new URL(this.get("giftflow")).hostname,
       sessions: this.all("SELECT * FROM sessions ORDER BY seen DESC").map(s => ({id: s.hash.slice(0, 12), made: s.made, seen: s.seen, agent: s.agent, name: whose[s.hash] || "", here: s.hash === me.hash})),
-      keys: this.all("SELECT id, name, hint, private, write, made, used FROM keys ORDER BY made"),
+      keys: this.all("SELECT id, name, hint, private, write, send, made, used FROM keys ORDER BY made"),
       hooks: this.all("SELECT * FROM hooks ORDER BY made").map(({secret, auth, ...h}) => ({...h, events: JSON.parse(h.events), auth: !!auth,
         waiting: this.all("SELECT count(*) n FROM outbox WHERE hook = ? AND due IS NOT NULL", h.id)[0].n, failed: this.all("SELECT count(*) n FROM outbox WHERE hook = ? AND due IS NULL", h.id)[0].n})),
     };
@@ -1027,7 +1042,7 @@ export class Store extends DurableObject {
     if (now - key.used > MIN) this.sql.exec("UPDATE keys SET used = ? WHERE id = ?", now, key.id);
     const q = url.searchParams, [, kind, rawId, more] = path.split("/");
     let one; try { one = rawId && decodeURIComponent(rawId) } catch { throw new Refused(400, "That id is not valid.") }
-    if (request.method === "GET" && kind === "me") return json({name: key.name, contact_details: !!key.private, can_change_status: !!key.write, data_updated: this.get("updated")});
+    if (request.method === "GET" && kind === "me") return json({name: key.name, contact_details: !!key.private, can_change_status: !!key.write, can_send_messages: !!key.send, data_updated: this.get("updated")});
     if (kind === "leads" && one && !more) {
       if (request.method === "PATCH" || request.method === "POST") {
         if (!key.write) throw new Refused(403, "This key can only read. Create one that may change statuses.");
@@ -1036,6 +1051,11 @@ export class Store extends DurableObject {
       } else if (request.method !== "GET") throw new Refused(405, "Use GET or PATCH here.");
       const [l] = this.all("SELECT * FROM leads WHERE id = ?", one); if (!l) throw new Refused(404, "No lead has that id.");
       return json(this.lead(l, key.private));
+    }
+    if (request.method === "POST" && kind === "messages" && !one) {
+      if (!key.send) throw new Refused(403, "This key may not send messages. Create one that may.");
+      const b = await this.body(request), a = await wa.send(this, {phone: b.to, lead: b.lead_id, text: b.text, template: b.template && b.language ? `${b.template}|${b.language}` : b.template, values: b.values, agreed: b.agreed === true}, {actor: `API key: ${key.name}`, rights: new Set(Object.keys(EVERY)), name: ""});
+      return json(wa.records(this, 0).find(m => m.id === a.message.id), 201);
     }
     if (request.method !== "GET") throw new Refused(405, "Use GET here.");
     if (one || more) throw new Refused(404, "Not found. See /api/v1/openapi.json.");
@@ -1055,6 +1075,9 @@ export class Store extends DurableObject {
     } else if (kind === "people") {
       if (!key.private) throw new Refused(403, "This key may not read contact details. Create one that may.");
       list = this.all("SELECT key, data FROM team WHERE kind = 'people' AND at >= ? ORDER BY at DESC", from).map(r => ({...JSON.parse(r.data), key: r.key})).filter(p => !p.gone).map(p => this.person(p)).filter(p => find(p.name, p.company, p.event));
+    } else if (kind === "messages") {
+      if (!key.private) throw new Refused(403, "This key may not read messages. Create one that may read contact details.");
+      list = wa.records(this, from).filter(m => is("direction", m.direction) && is("lead_id", m.lead_id) && (!q.get("phone") || m.phone === wa.number(q.get("phone"))) && find(m.contact_name, m.text));
     } else throw new Refused(404, "Not found. See /api/v1/openapi.json.");
     const whole = (k, other, most) => { const n = q.get(k) === null ? other : Number(q.get(k)); if (!Number.isInteger(n) || n < 1 || n > most) throw new Refused(400, `${k} must be a whole number from 1 to ${most}.`); return n };
     const csv = q.get("format") === "csv", size = whole("per_page", csv ? 1000 : 100, 1000), page = whole("page", 1, 1e6), total = list.length, part = list.slice((page - 1) * size, page * size);
@@ -1070,14 +1093,14 @@ export class Store extends DurableObject {
   emit(event, item, extra = {}) {
     let any = false;
     for (const h of this.all("SELECT * FROM hooks WHERE paused = 0")) {
-      if (!JSON.parse(h.events).includes(event) || (event === "person.saved" && !h.private)) continue;
-      this.queue(h, event, {...(event === "person.saved" ? this.person(item) : this.lead(item, h.private)), ...extra}); any = true;
+      if (!JSON.parse(h.events).includes(event) || ((event === "person.saved" || event.startsWith("message.")) && !h.private)) continue;
+      this.queue(h, event, {...(event.startsWith("message.") ? wa.record(item) : event === "person.saved" ? this.person(item) : this.lead(item, h.private)), ...extra}); any = true;
     }
     if (any) this.ctx.waitUntil(this.wake());
   }
   async wake() {
     const [{due}] = this.all("SELECT min(o.due) due FROM outbox o JOIN hooks h ON h.id = o.hook WHERE h.paused = 0 AND o.due IS NOT NULL");
-    const report = this.get("report"), times = [due, this.get("mail")?.next, report?.next, report && this.quietAt(), this.get("findAt")].filter(Boolean); if (times.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 500));
+    const report = this.get("report"), times = [due, this.get("mail")?.next, this.get("wa")?.report?.next, report?.next, report && this.quietAt(), this.get("findAt")].filter(Boolean); if (times.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 500));
   }
   async deliver(hook, body) {
     let result, ok = false;
@@ -1095,6 +1118,7 @@ export class Store extends DurableObject {
   quietAt() { const last = this.get("updated"); return last && this.get("quietTold") !== last ? Date.parse(last) + 6 * HOUR : null }
   async alarm() {
     const m = this.get("mail"); if (m && m.next <= Date.now()) { this.set("mail", {...m, next: this.nextReport(m.hour)}); try { await this.sendMail(m) } catch (e) { this.note("The daily email could not be sent: " + e.message) } }
+    const w = this.get("wa"); if (w?.report?.next <= Date.now()) { this.set("wa", {...w, report: {...w.report, next: this.nextReport(w.report.hour)}}); try { await wa.report(this) } catch (e) { this.note("The daily WhatsApp report could not be sent: " + e.message) } }
     const p = this.get("report");
     if (p && p.next <= Date.now()) {
       // Moved on first, so that a problem cannot send the same report again and again.

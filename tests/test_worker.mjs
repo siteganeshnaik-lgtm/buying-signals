@@ -416,3 +416,80 @@ test("activity and stages from before the audit log are kept", async () => {
   await ingest([lead("Acme", {sheet: {status: "Won"}})]); store.sql.exec("DELETE FROM steps"); store.sql.exec("DELETE FROM audit"); store.sql.exec("INSERT INTO log(at, what) VALUES(5, 'Goal changed')"); store.set("moved", 0);
   store = new Store(store.ctx, store.env); assert.deepEqual(store.all("SELECT kind, detail FROM audit").map(r => ({...r})), [{kind: "Settings", detail: "Goal changed"}]); assert.equal(store.all("SELECT status FROM steps")[0].status, "Won"); store = new Store(store.ctx, store.env); assert.equal(store.all("SELECT 1 FROM steps").length, 1);
 });
+
+// ---- WhatsApp
+const WA = {way: "meta", phoneId: "1234567890", business: "9876543210", token: "T".repeat(40), secret: "a".repeat(32)};
+const graph = (more = {}) => url => url.includes("fields=display_phone") ? Response.json({display_phone_number: "+91 90000 00000", verified_name: "Gifts"})
+  : url.includes("message_templates") ? Response.json({data: [{name: "hello", language: "en", status: "APPROVED", category: "MARKETING", components: [{type: "BODY", text: "Hi {{1}}, about {{2}}"}]}, {name: "pic", language: "en", status: "APPROVED", category: "MARKETING", components: [{type: "HEADER", format: "IMAGE"}, {type: "BODY", text: "x"}]}, {name: "named", language: "en", status: "APPROVED", category: "UTILITY", components: [{type: "BODY", text: "News: {{news}}"}]}]})
+  : url.includes("subscribed_apps") ? Response.json({success: true}) : url.endsWith("/messages") ? more.send ? more.send() : Response.json({messages: [{id: "wamid.out" + calls.length}]}) : Response.json({ok: true});
+const connectWa = async () => {
+  const cookie = await signIn(), a = await admin(cookie); await ingest([lead("Acme Foods"), lead("Beta Homes")]); answer = graph(); const s = await a("/whatsapp", WA); assert.equal(s.status, 200, JSON.stringify(s.body));
+  const rows = (await call("/data", null, {cookie})).body.rows, id = rows.find(r => r.company === "Acme Foods").id; await call("/lead", {id, set: {name: "Ravi", phone: "98765 43210"}}, {cookie});
+  const path = new URL(s.body.whatsapp.hook).pathname.replace("/api", ""), push = (value, o = {}) => { const raw = JSON.stringify({object: "whatsapp_business_account", entry: [{id: "1", changes: [{field: "messages", value: {metadata: {phone_number_id: o.phoneId || WA.phoneId}, ...value}}]}]}); return store.fetch(new Request(O + "/api" + path, {method: "POST", body: raw, headers: {"X-Hub-Signature-256": "sha256=" + (o.sign || createHmac("sha256", WA.secret).update(raw).digest("hex"))}})) };
+  const says = (text, id = "wamid.in" + Math.random(), from = "919876543210") => push({contacts: [{wa_id: from, profile: {name: "Ravi K"}}], messages: [{from, id, timestamp: String(Math.floor(clock / 1000)), type: "text", text: {body: text}}]});
+  return {cookie, a, id, path, push, says, state: s.body.whatsapp, chat: b => call("/chat", b, {cookie}), read: async p => (await call("/chat?phone=" + (p || "919876543210"), null, {cookie})).body};
+};
+
+test("WhatsApp: the details are checked, the keys never come back, and Meta can verify the address", async () => {
+  const w = await connectWa(); assert.ok(!JSON.stringify((await w.a("")).body).includes(WA.token)); assert.ok(!JSON.stringify((await w.a("")).body).includes(WA.secret)); assert.equal(w.state.linked, true);
+  assert.deepEqual(w.state.templates.map(t => t.fits), [true, false, true]);
+  assert.equal((await call(`${w.path}?hub.mode=subscribe&hub.verify_token=${w.state.verify}&hub.challenge=42`)).body, 42);
+  assert.equal((await call(`${w.path}?hub.mode=subscribe&hub.verify_token=no&hub.challenge=42`)).status, 403); assert.equal((await call("/whatsapp/" + "0".repeat(32) + "?hub.mode=subscribe")).status, 404);
+  answer = () => Response.json({error: {code: 190, message: "Bad token"}}, {status: 401}); assert.equal((await w.a("/whatsapp", {...WA, token: "X".repeat(40)})).status, 400); assert.equal((await w.a("")).body.whatsapp.number, "+91 90000 00000");
+  answer = graph(); assert.equal((await w.a("/whatsapp", {...WA, token: "", secret: ""})).status, 200);   // empty keeps the saved ones
+});
+
+test("WhatsApp: replies must be signed, count once, reach the right lead and move it to Replied", async () => {
+  const w = await connectWa(); await call("/status", {id: w.id, status: "Contacted"}, {cookie: w.cookie});
+  assert.equal((await w.push({messages: []}, {sign: "0".repeat(64)})).status, 401);
+  clock += 1000; await w.says("Send me prices", "wamid.1"); await w.says("Send me prices", "wamid.1"); await w.push({messages: [{from: "919876543210", id: "other", timestamp: "1", type: "text", text: {body: "x"}}]}, {phoneId: "999"});
+  const t = await w.read(); assert.equal(t.messages.length, 1); assert.equal(t.lead, w.id); assert.equal(t.name, "Ravi K"); assert.ok(t.until > clock);
+  const d = (await call("/data", null, {cookie: w.cookie})).body; assert.equal(d.rows.find(r => r.id === w.id).status, "Replied"); assert.equal(d.wa.chats[0].unread, false);
+  await w.says("One more", "wamid.2"); const c = (await call("/changes?since=" + (clock - 1), null, {cookie: w.cookie})).body; assert.equal(c.chats[0].line, "One more"); assert.equal(c.chats[0].unread, true);
+  await w.push({contacts: [{user_id: "IN.77", profile: {name: "Hidden"}}], messages: [{from_user_id: "IN.77", id: "wamid.3", timestamp: String(clock / 1000), type: "image", image: {caption: "Our logo"}}]});
+  assert.equal((await w.read("IN.77")).messages[0].text, "[Photo] Our logo"); assert.equal((await w.chat({phone: "IN.77", text: "Thanks"})).status, 200); assert.equal(calls.at(-1).body.recipient, "IN.77");
+});
+
+test("WhatsApp: free text only within 24 hours, templates need consent, and the status follows", async () => {
+  const w = await connectWa(), text = {phone: "9876543210", lead: w.id, text: "Hello"}, tpl = {phone: "9876543210", lead: w.id, template: "hello|en", values: ["Ravi", "kits"]};
+  assert.equal((await w.chat(text)).body.template, true); assert.equal((await w.chat(tpl)).body.agree, true); assert.equal((await w.chat({...tpl, agreed: true, values: ["Ravi"]})).status, 400);
+  const sent = await w.chat({...tpl, agreed: true}); assert.equal(sent.status, 200); assert.equal(sent.body.message.text, "Hi Ravi, about kits"); const post = calls.find(c => c.url.endsWith("/messages"));
+  assert.deepEqual(post.body.template, {name: "hello", language: {code: "en"}, components: [{type: "body", parameters: [{type: "text", text: "Ravi"}, {type: "text", text: "kits"}]}]}); assert.equal(post.headers.Authorization, "Bearer " + WA.token);
+  assert.equal((await call("/data", null, {cookie: w.cookie})).body.rows.find(r => r.id === w.id).status, "Contacted");
+  const id = sent.body.message.id; await w.push({statuses: [{id, status: "read"}]}); await w.push({statuses: [{id, status: "delivered"}]}); assert.equal((await w.read()).messages[0].status, "read");
+  await w.says("Yes please"); assert.equal((await w.chat(text)).status, 200); clock += 25 * 3600e3; assert.equal((await w.chat(text)).status, 409);
+  answer = graph({send: () => Response.json({error: {code: 1, message: "Down"}}, {status: 500})}); assert.equal((await w.chat(tpl)).status, 502); assert.equal((await w.read()).messages.at(-1).status, "failed");
+  answer = graph(); await w.says("STOP"); assert.equal((await w.chat(text)).status, 409); await call("/chat/resume", {phone: "919876543210"}, {cookie: w.cookie}); assert.equal((await w.chat(text)).status, 200);
+});
+
+test("WhatsApp: only people with the right read messages, and do-not-contact deletes them", async () => {
+  const w = await connectWa(); await w.says("Private words"); await w.says("Who is this", "wamid.x", "919111111111");
+  await w.a("/staff/add", {name: "Asha", type: "viewer", proof: "c".repeat(64)}); await w.a("/staff/add", {name: "Kumar", type: "caller", proof: "d".repeat(64)}); const viewer = await signIn("c".repeat(64)), caller = await signIn("d".repeat(64));
+  assert.equal((await call("/data", null, {cookie: viewer})).body.wa, null); assert.equal((await call("/chat?phone=919876543210", null, {cookie: viewer})).status, 403); assert.equal((await call("/chat", {phone: "919876543210", text: "x"}, {cookie: viewer})).status, 403);
+  assert.equal((await call("/data", null, {cookie: caller})).body.wa.chats.length, 0); assert.equal((await call("/chat?phone=919876543210", null, {cookie: caller})).status, 404); assert.equal((await call("/chat", {phone: "919111111111", text: "x"}, {cookie: caller})).status, 404);
+  await call("/lead", {id: w.id, set: {owner: "Kumar"}}, {cookie: w.cookie}); assert.equal((await call("/chat?phone=919876543210", null, {cookie: caller})).status, 200);
+  assert.ok(!JSON.stringify((await call("/audit?limit=500", null, {cookie: w.cookie})).body).includes("Private words"));
+  await w.a("/block", {value: "9876543210"}); assert.equal(store.all("SELECT * FROM msgs WHERE phone = '919876543210'").length, 0); await w.says("Me again"); assert.equal(store.all("SELECT * FROM msgs WHERE phone = '919876543210'").length, 0);
+  const beta = (await call("/data", null, {cookie: w.cookie})).body.rows.find(r => r.company === "Beta Homes").id; await call("/lead", {id: beta, set: {phone: "9111111111"}}, {cookie: w.cookie}); assert.equal((await w.read("919111111111")).lead, beta);
+});
+
+test("WhatsApp: other systems pull and push messages with a key that may", async () => {
+  const w = await connectWa(), key = async o => (await w.a("/keys/add", {name: "CRM", ...o})).body.key, api = (p, k, b) => call("/v1" + p, b, {headers: {"X-API-Key": k}}), full = await key({send: true}), plain = await key({write: true, private: true}), blind = await key({});
+  await w.a("/hooks/add", {name: "CRM", url: "https://crm.example/in", events: ["message.received", "message.sent"], private: true}); await w.a("/hooks/add", {name: "Blind", url: "https://blind.example/in", events: ["message.received"]});
+  await w.says("Hello there"); await store.alarm(); const got = calls.filter(c => /crm\.example/.test(c.url)); assert.equal(got[0].body.event, "message.received"); assert.equal(got[0].body.text, "Hello there"); assert.equal(got[0].body.lead_id, w.id); assert.ok(!calls.some(c => /blind/.test(c.url)));
+  assert.equal((await api("/messages", blind)).status, 403); assert.equal((await api("/messages", plain, {to: "9876543210", text: "x"})).status, 403);
+  const out = await api("/messages", full, {to: "9876543210", text: "From the CRM"}); assert.equal(out.status, 201); assert.equal(out.body.direction, "out"); assert.equal(out.body.lead_id, w.id);
+  assert.equal((await api("/messages?direction=in", plain)).body.total, 1); assert.equal((await api("/messages?phone=9876543210", plain)).body.total, 2);
+  assert.equal((await api("/messages", full, {to: "9000000009", template: "hello", language: "en", values: ["A", "B"]})).status, 409); assert.equal((await api("/messages", full, {to: "9000000009", template: "hello", values: ["A", "B"], agreed: true})).status, 201);
+});
+
+test("WhatsApp: another provider with its own message shape, and the daily report", async () => {
+  const w = await connectWa(), own = {way: "other", url: "https://api.provider.example/send", header: "apikey", key: "secret-key", shape: '{"phone":"{to}","body":{"t":"{text}","p":"{values}"}}'};
+  assert.equal((await w.a("/whatsapp", {...own, url: "http://x.example"})).status, 400); assert.equal((await w.a("/whatsapp", {...own, shape: '{"a":1}'})).status, 400); assert.equal((await w.a("/whatsapp", own)).status, 200);
+  const r = await call(w.path, {from: "919876543210", text: 'He said "hi"', name: "Ravi", id: "p1"}); assert.equal(r.body.messages, 1); assert.equal((await call(w.path, {from: "919876543210", text: 'He said "hi"', id: "p1"})).status, 200);
+  answer = () => Response.json({messageId: "p2"}); assert.equal((await w.chat({phone: "919876543210", text: 'Say "ok"'})).status, 200); const c = calls.find(x => /provider/.test(x.url)); assert.equal(c.headers.apikey, "secret-key"); assert.deepEqual(c.body, {phone: "919876543210", body: {t: 'Say "ok"', p: []}});
+  await call(w.path, {id: "p2", status: "delivered"}); assert.equal((await w.read()).messages.at(-1).status, "delivered");
+  answer = graph(); await w.a("/whatsapp", WA); assert.equal((await w.a("/whatsapp", {report: {to: "9222222222", hour: 8, template: "hello|en"}})).status, 400); assert.equal((await w.a("/whatsapp", {report: {to: "9222222222", hour: 8, template: "named|en"}})).status, 200);
+  calls = []; clock = Date.parse("2026-12-26T02:31:00Z"); await store.alarm(); const sent = calls.filter(x => x.url.endsWith("/messages")); assert.equal(sent.length, 1); assert.equal(sent[0].body.to, "919222222222"); assert.equal(sent[0].body.template.components[0].parameters[0].parameter_name, "news"); assert.ok(!/\n/.test(sent[0].body.template.components[0].parameters[0].text));
+  await w.says("hi", "wamid.r", "919222222222"); await call("/admin/unlock", {proof: ADMIN}, {cookie: w.cookie}); assert.equal((await w.a("/whatsapp", {test: true})).status, 200); assert.match(calls.filter(x => x.url.endsWith("/messages")).at(-1).body.text.body, /daily report/); assert.equal((await w.a("/whatsapp", {off: true})).body.whatsapp, null); assert.equal((await call("/data", null, {cookie: w.cookie})).body.wa, null);
+});
