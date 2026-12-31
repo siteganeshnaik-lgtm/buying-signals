@@ -13,7 +13,7 @@ function finder(r) {
       ...f.emails.map(e => line(`${e.value} (${e.kind === "HR" ? "HR" : e.kind.toLowerCase()})`, e, {email: e.value})), ...f.phones.map(t => line(t.value, t, {phone: t.value})));
     if (f.mail === false) box.append(el("p", "hot", "Their domain does not seem to accept email. Call instead."));
   } else if (f) box.append(el("p", "", f.site ? `No contact details were found on ${host(f.site)}.` : "Their website was not found."));
-  const [siteBox, site] = field("Their website, if you know it", "input", f?.site ? host(f.site) : "", () => {}); site.defaultValue = site.value; site.placeholder = "example.com"; site.maxLength = 200;
+  const [siteBox, site] = field("Their website, if you know it", "input", host(f?.site) || r.own?.site || "", () => {}); site.defaultValue = site.value; site.placeholder = "example.com"; site.maxLength = 200;
   const go = el("button", "", f ? "Look again" : "Find public contacts"); form.append(siteBox, go);
   form.onsubmit = async e => {
     e.preventDefault(); go.disabled = true; said.textContent = "Reading their website… this can take up to 30 seconds.";

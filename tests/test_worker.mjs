@@ -493,3 +493,29 @@ test("WhatsApp: another provider with its own message shape, and the daily repor
   calls = []; clock = Date.parse("2026-12-26T02:31:00Z"); await store.alarm(); const sent = calls.filter(x => x.url.endsWith("/messages")); assert.equal(sent.length, 1); assert.equal(sent[0].body.to, "919222222222"); assert.equal(sent[0].body.template.components[0].parameters[0].parameter_name, "news"); assert.ok(!/\n/.test(sent[0].body.template.components[0].parameters[0].text));
   await w.says("hi", "wamid.r", "919222222222"); await call("/admin/unlock", {proof: ADMIN}, {cookie: w.cookie}); assert.equal((await w.a("/whatsapp", {test: true})).status, 200); assert.match(calls.filter(x => x.url.endsWith("/messages")).at(-1).body.text.body, /daily report/); assert.equal((await w.a("/whatsapp", {off: true})).body.whatsapp, null); assert.equal((await call("/data", null, {cookie: w.cookie})).body.wa, null);
 });
+
+// ---- Found in the check of 31 December 2026
+test("results open for all time when the sheet marked a lead as lost without a reason", async () => {
+  await ingest([lead("Acme", {sheet: {status: "Lost"}})]); const r = await call("/results?period=all", null, {cookie: await signIn()}); assert.equal(r.status, 200); assert.deepEqual(r.body.lost, [["No reason given", 1]]);
+});
+
+test("nobody gets round the rights: owners, loss reasons, and every call without a sign-in", async () => {
+  await ingest([lead("Acme"), lead("Beta")]); const a = await admin(await signIn()); await a("/types/save", {name: "Finder", rights: ["contacts", "edit", "add"]}); const type = (await a("")).body.types.at(-1).id;
+  const finder = await person(a, "Anu", type, "1"), own = async () => (await call("/data", null, {cookie: finder})).body.rows;
+  // They see only their own leads, so what they add is theirs, whatever name the file gives.
+  assert.equal((await call("/lead/import", {rows: [{company: "Kaveri", owner: "Priya"}, {company: "Lotus"}]}, {cookie: finder})).body.added, 2); const rows = await own(); assert.deepEqual(rows.map(r => [r.company, r.own.owner]).sort(), [["Kaveri", "Anu"], ["Lotus", "Anu"]]);
+  await call("/lead", {id: rows[0].id, set: {role: "HR"}, lost: {reason: {x: 1}, at: 1}}, {cookie: finder}); assert.equal(store.own(rows[0].id).lost, undefined);
+  for (const p of ["me", "data", "changes", "audit", "results", "summary", "chat?phone=1", "admin", "admin/backup", "v1/leads", "v1/messages"]) assert.equal((await call("/" + p)).status, 401, p);
+  for (const p of ["status", "lead", "lead/add", "lead/import", "seen", "export", "find", "block", "chat", "chat/link", "chat/resume", "follow", "team", "write", "ask", "handover", "admin/setup", "admin/unlock", "admin/keys/add", "admin/staff/add", "ingest"]) assert.equal((await call("/" + p, {id: "x"})).status, 401, p);
+  for (const p of ["follow", "status", "write", "handover", "chat/link", "chat/resume", "block", "export", "ask", "admin/keys/add", "admin/staff/add"]) assert.ok([403, 404, 409].includes((await call("/" + p, {id: rows[0].id, kind: "lead"}, {cookie: finder})).status), p);
+});
+
+test("a sign-in takes the spelling of the team list, so that the person sees their leads", async () => {
+  await ingest([lead("Acme")]); const c = await signIn(), a = await admin(c); await call("/team", {members: [{key: "m1", name: "ravi k", role: "Staff", at: clock}]}, {cookie: c}); const id = (await call("/data", null, {cookie: c})).body.rows[0].id;
+  await call("/lead", {id, set: {owner: "ravi k"}}, {cookie: c}); const ravi = await person(a, "Ravi K", "caller", "1"); assert.equal((await call("/data", null, {cookie: ravi})).body.rows.length, 1);
+});
+
+test("removing a company deletes its WhatsApp messages, and a foreign 10-digit number is not taken for an Indian one", async () => {
+  const w = await connectWa(); await w.says("Hello"); await call("/block", {id: w.id, whole: true}, {cookie: w.cookie}); assert.deepEqual([store.all("SELECT * FROM msgs").length, store.all("SELECT * FROM chats").length], [0, 0]);
+  assert.equal((await w.chat({phone: "+65 8123 4567", template: "hello|en", values: ["a", "b"], agreed: true})).status, 400);
+});

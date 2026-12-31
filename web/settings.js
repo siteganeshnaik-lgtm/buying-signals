@@ -139,7 +139,7 @@ function drawPanel() {
   const aiMore = el("details", "", ""); aiMore.append(el("summary", "", s.extraAI ? `Extra AI service: ${s.extraAI} is connected` : "Add an extra AI service (optional)"), el("p", "soft", "The app already has free AI built in. Groq takes over when the day's free allowance is used up. DeepSeek is asked first. They get company facts and your description above, never phone numbers, emails or notes. DeepSeek keeps data in China."), ...(s.extraAI ? [button("Remove " + s.extraAI, () => act("/ai", {}, "Removed."))] : [aiForm])); card.append(aiMore);
 
   // Goal
-  const glForm = el("form", "bar", ""), [gnBox, gn] = field("Number of clients", "input", s.goal?.clients || "", () => {}), [gvBox, gv] = field("Smallest order that counts, such as 10L", "input", s.goal?.value ? rupees(s.goal.value).replace("₹", "") : "", () => {}); gn.type = "number"; gn.min = 0; glForm.append(gnBox, gvBox, el("button", "main", "Save the goal"));
+  const glForm = el("form", "bar", ""), [gnBox, gn] = field("Number of clients", "input", s.goal?.clients || "", () => {}), [gvBox, gv] = field("Smallest order that counts, such as 10L", "input", s.goal?.value ? s.goal.value.toLocaleString("en-IN") : "", () => {}); gn.type = "number"; gn.min = 0; glForm.append(gnBox, gvBox, el("button", "main", "Save the goal"));
   glForm.onsubmit = e => { e.preventDefault(); const v = amount(gv.value); if (Number.isNaN(v)) return say("Type the order value like 10L or 1000000.", true); act("/goal", {clients: +gn.value || 0, value: v || 0}, "Goal saved. It now shows on Today.").then(ok => { if (ok) { data.goal = ok.goal; drawToday() } }) };
   part("Your goal", el("p", "soft", "Shown on the Today page, so the team sees how close you are."), glForm);
 

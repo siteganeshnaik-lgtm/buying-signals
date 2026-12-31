@@ -157,7 +157,7 @@ export class Store extends DurableObject {
         "GET /me": () => json(this.me(me)), "POST /touch": () => json({ok: true}), "POST /logout": () => this.logout(me),
         "GET /data": () => json(this.data(me)), "GET /changes": () => json(this.changes(Number(url.searchParams.get("since")) || 0, me)),
         "POST /status": async () => { const b = await id(); this.need(me, "status"); this.lead_(me, b.id); return json(await this.mark(b, me)) },
-        "POST /lead": async () => { const b = as(await id()); this.lead_(me, b.id); this.mayEdit(me, b); const a = await this.edit(b, me); return json({...a, own: this.veilOwn(me, a.own)}) },
+        "POST /lead": async () => { const {lost, ...b} = as(await id()); this.lead_(me, b.id); this.mayEdit(me, b); const a = await this.edit(b, me); return json({...a, own: this.veilOwn(me, a.own)}) },
         "POST /lead/add": async () => { this.need(me, "add"); const a = await this.addLead(as(await id()), me); return json({...a, row: this.veil(me, a.row)}) },
         "POST /lead/import": async () => { this.need(me, "add"); return json(await this.importLeads(as(await id()), me)) },
         "POST /seen": async () => json(this.seen(await id(), me)), "POST /export": async () => json(await this.exported(await id(), me)),
@@ -275,6 +275,9 @@ export class Store extends DurableObject {
   }
   async edit({id, set, note, by, drop, checked, lost}, me = null) {
     const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
+    // Asked first, because it takes a moment. From reading to saving nothing may wait, or a colleague's change could be lost.
+    const typed = set && typeof set === "object" ? Object.fromEntries(Object.keys(OWN_TEXT).filter(k => k in set).map(k => [k, text(set[k], OWN_TEXT[k])])) : {};
+    if (await this.isBlocked({...this.own(l.id), ...typed, company: JSON.parse(l.data).company})) throw new Refused(409, BLOCKED);
     const own = this.own(l.id), now = Date.now(), before = {...own}; own.notes ||= [];
     for (const [k, v] of Object.entries(set && typeof set === "object" ? set : {})) {
       if (Object.hasOwn(OWN_TEXT, k)) own[k] = text(v, OWN_TEXT[k]);
@@ -285,7 +288,6 @@ export class Store extends DurableObject {
     // Typing a contact, or saying that it is still right, counts as checking it.
     if (checked || moved.some(k => ["name", "phone", "email", "linkedin"].includes(k) && own[k])) own.checked = {at: now, by: text(by, 60)};
     if (lost) own.lost = lost;
-    if (await this.isBlocked({...own, company: JSON.parse(l.data).company})) throw new Refused(409, BLOCKED);
     if (own.linkedin && !/^https:\/\//.test(own.linkedin)) throw new Refused(400, "The LinkedIn address must start with https://.");
     if (text(note, 1000)) own.notes.unshift({at: now, by: text(by, 60), text: text(note, 1000)});
     if (drop) own.notes = own.notes.filter(n => n.at !== drop);
@@ -329,10 +331,12 @@ export class Store extends DurableObject {
   async addLead(b, me = null, known = null) {
     const company = text(b.company, 100), now = Date.now(); if (!company) throw new Refused(400, "Type the company's name.");
     let id = (await sha(company.toLowerCase())).slice(0, 16), [l] = this.all("SELECT * FROM leads WHERE id = ?", id);
-    if (!l) { const w = words(company); l = this.all("SELECT * FROM leads").find(o => w.length && w.join("") === words(JSON.parse(o.data).company).join("")) }
+    if (!l) { const w = words(company).join(""), k = w && (known ||= this.known()).find(k => k.words.join("") === w); if (k) [l] = this.all("SELECT * FROM leads WHERE id = ?", k.id) }
     if (l && !this.sees(me, l.id)) throw new Refused(409, "A colleague already has this company. Ask the admin to give it to you.");
-    if (!l && !b.sure) { const twins = this.alike(b, known || this.known()); if (twins.length) throw new Refused(409, this.can(me, "all") ? `This looks like ${twins.map(t => `${t.company} (${t.why})`).join(", ")}, which is already in the list.` : "This company seems to be in the list already. Ask the admin.", {twins: this.can(me, "all") ? twins : []}) }
+    if (!l && !b.sure) { const twins = this.alike(b, known ||= this.known()); if (twins.length) throw new Refused(409, this.can(me, "all") ? `This looks like ${twins.map(t => `${t.company} (${t.why})`).join(", ")}, which is already in the list.` : "This company seems to be in the list already. Ask the admin.", {twins: this.can(me, "all") ? twins : []}) }
     const existed = !!l, given = {}; for (const k of Object.keys(OWN_TEXT)) if (text(b[k])) given[k] = b[k];
+    // Without the right to choose owners a new company can only become their own. Who sees only their own leads always owns what they add.
+    if (!this.can(me, "assign") && given.owner !== me.name) delete given.owner; if (!this.can(me, "all")) given.owner = me.name;
     if (given.linkedin && !/^https:\/\//.test(text(given.linkedin))) throw new Refused(400, "The LinkedIn address must start with https://.");
     if (await this.isBlocked({...given, company})) throw new Refused(409, BLOCKED);
     if (l) { id = l.id; if (!l.live) this.sql.exec("UPDATE leads SET live = 2 WHERE id = ?", id) }
@@ -413,7 +417,7 @@ export class Store extends DurableObject {
   finished(l, who) { if (l.follow <= isoDay(Date.now()) || l.status) this.sql.exec("INSERT INTO done VALUES(?, ?, ?, ?)", l.id, who, l.follow, Date.now()) }
   followOn({id, follow}, me = null) {
     const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
-    if (follow !== "" && !(/^\d{4}-\d\d-\d\d$/.test(follow) && Date.parse(follow))) throw new Refused(400, "Choose a date.");
+    if (follow !== "" && !(/^\d{4}-\d\d-\d\d$/.test(follow) && new Date(Date.parse(follow) || 0).toISOString().startsWith(follow))) throw new Refused(400, "Choose a date.");
     // The sheet's own date is noted at the next update, to notice when someone changes it there.
     const [d] = this.all("SELECT sheet FROM dates WHERE id = ?", l.id);
     this.sql.exec("INSERT OR REPLACE INTO dates VALUES(?, ?, ?)", l.id, follow, d ? d.sheet : null);
@@ -553,7 +557,7 @@ export class Store extends DurableObject {
   }
   async find({id, site, auto}) {
     const [l] = this.all("SELECT * FROM leads WHERE id = ?", text(id)); if (!l) throw new Refused(404, "That company is no longer in the list.");
-    const r = JSON.parse(l.data), given = base(text(site).replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "")), save = data => { this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, ?)", l.id, JSON.stringify(data), Date.now(), auto ? 1 : 0); this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), l.id); return {ok: true, found: data} };
+    const r = JSON.parse(l.data), given = base((text(site) || this.own(l.id).site || "").replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "")), save = data => { this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, ?)", l.id, JSON.stringify(data), Date.now(), auto ? 1 : 0); this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), l.id); return {ok: true, found: data} };
     const read = this.reader(), home = await this.website(r, given, read, auto);
     if (home?.refused) throw new Refused(409, "That website asks not to be read by apps. Open it yourself instead.");
     if (!home) { if (auto) this.sql.exec("INSERT OR IGNORE INTO found VALUES(?, ?, ?, 1)", l.id, JSON.stringify({site: "", emails: [], phones: [], people: [], at: Date.now()}), Date.now()); throw new Refused(404, given ? "That website could not be opened. Check the address." : "Their website could not be found. Type its address and try again.") }
@@ -622,7 +626,7 @@ export class Store extends DurableObject {
     }
     s.companies = [...new Set(s.companies)]; this.set("stopped", s);
     // The sheet and any connected CRM hear "Skipped" before the company is removed here.
-    for (const id of gone) { const [x] = this.all("SELECT status FROM leads WHERE id = ?", id); if (x.status !== "Skipped") await this.mark({id, status: "Skipped"}, me); for (const t of ["leads", "own", "found", "history", "dates", "guess", "hot", "tosheet"]) this.sql.exec(`DELETE FROM ${t} WHERE id = ?`, id); this.sql.exec("DELETE FROM handed WHERE kind = 'lead' AND id = ?", id) }
+    for (const id of gone) { const [x] = this.all("SELECT status FROM leads WHERE id = ?", id); if (x.status !== "Skipped") await this.mark({id, status: "Skipped"}, me); for (const t of ["leads", "own", "found", "history", "dates", "guess", "hot", "tosheet"]) this.sql.exec(`DELETE FROM ${t} WHERE id = ?`, id); this.sql.exec("DELETE FROM handed WHERE kind = 'lead' AND id = ?", id); this.sql.exec("DELETE FROM msgs WHERE phone IN (SELECT phone FROM chats WHERE lead = ?)", id); this.sql.exec("DELETE FROM chats WHERE lead = ?", id) }
     // Delete the person everywhere the app keeps contacts.
     for (const x of this.all("SELECT id, data, sheet FROM leads")) {
       const name = JSON.parse(x.data).company, o = this.own(x.id), sheet = JSON.parse(x.sheet || "{}"), now = Date.now(); let touched = false;
@@ -838,8 +842,10 @@ export class Store extends DurableObject {
         this.set("settings", {...this.settings(), logout: b.logout});
         this.note("Auto logout changed to " + (b.logout ? b.logout + " minutes" : "never"), me); break;
       case "POST /admin/staff/add": {
-        const name = text(b.name, 60); if (!name || !/^[0-9a-f]{64}$/.test(b.proof || "")) throw new Refused(400, "Type the person's name.");
+        let name = text(b.name, 60); if (!name || !/^[0-9a-f]{64}$/.test(b.proof || "")) throw new Refused(400, "Type the person's name.");
         const [had] = this.all("SELECT * FROM staff WHERE lower(name) = lower(?)", name), id = had?.id || random(6);
+        // Leads are owned by name, so someone already in the team list keeps the spelling used there.
+        name = this.all("SELECT data FROM team WHERE kind = 'members'").map(m => JSON.parse(m.data)).find(m => !m.gone && m.name.toLowerCase() === name.toLowerCase())?.name || name;
         if (had && !b.renew) throw new Refused(409, `${had.name} already has a sign-in.`);
         const type = had ? typeOf(this.types(), had.role) : this.types().find(t => t.id === (b.type || text(b.role).toLowerCase() || "staff")); if (!type?.id) throw new Refused(400, "Choose a user type.");
         this.below(me, type, had?.id);

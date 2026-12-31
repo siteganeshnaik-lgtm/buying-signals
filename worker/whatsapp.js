@@ -7,7 +7,7 @@ const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")
 const random = n => hex(crypto.getRandomValues(new Uint8Array(n)));
 const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1)); return d === 0 };
 /** One form for every number. WhatsApp can also give an id such as IN.123 instead of a number, and that stays as it is. */
-export const number = v => { const s = text(v, 160); if (/^[A-Z]{2}\.[\w.]+$/.test(s)) return s; const d = s.replace(/\D/g, "").replace(/^0+/, ""); return d.length === 10 ? "91" + d : d.length > 10 && d.length < 16 ? d : "" };
+export const number = v => { const s = text(v, 160); if (/^[A-Z]{2}\.[\w.]+$/.test(s)) return s; const d = s.replace(/\D/g, "").replace(/^0+/, ""); if (d.length === 10 && /^(\+|00)/.test(s)) return ""; return d.length === 10 ? "91" + d : d.length > 10 && d.length < 16 ? d : "" };
 const isId = p => /^[A-Z]{2}\./.test(p);
 const STOP = /^\s*(stop|unsubscribe|opt[ -]?out|stop promotions)\s*[.!]*\s*$/i;
 

@@ -150,17 +150,17 @@ const isLow = r => marks[id(r)] === "Won" && Number.isFinite(r.own?.stock) && Nu
 // Money the Indian way: 1200000 is ₹12 lakh. People may type 12L, 1.5 cr or 12,00,000.
 const rupees = n => n >= 1e7 ? `₹${+(n / 1e7).toFixed(2)} crore` : n >= 1e5 ? `₹${+(n / 1e5).toFixed(2)} lakh` : "₹" + Math.round(n).toLocaleString("en-IN");
 function amount(s) {
-  const m = /^(?:₹|rs\.?|inr)?\s*([\d,]*\.?\d+)\s*(k|l|lac|lacs|lakh|lakhs|cr|crore|crores)?\s*$/i.exec(s.trim()); if (!s.trim()) return null; if (!m) return NaN;
+  const m = /^(?:₹|rs\.?|inr)?\s*([\d,]*\.?\d+)\s*(k|l|lac|lacs|lakh|lakhs|cr|crore|crores)?\s*(?:\/-)?\s*$/i.exec(s.trim()); if (!s.trim()) return null; if (!m) return NaN;
   const unit = (m[2] || "").toLowerCase(); return Math.round(+m[1].replace(/,/g, "") * (unit === "k" ? 1e3 : unit.startsWith("l") ? 1e5 : unit.startsWith("c") ? 1e7 : 1));
 }
-// The number for tel: and wa.me links. Ten digits is an Indian number without its country code.
-const dial = p => { const d = (p || "").replace(/\D/g, "").replace(/^0+/, ""); return d.length === 10 ? "91" + d : d.length > 10 ? d : "" };
+// The number for tel: and wa.me links. Ten digits is an Indian number without its country code, unless a + stands in front.
+const dial = p => { const d = (p || "").replace(/\D/g, "").replace(/^0+/, ""); return d.length === 10 && /^\s*(\+|00)/.test(p) ? d : d.length === 10 ? "91" + d : d.length > 10 ? d : "" };
 let only = null;   // a set of companies chosen on the Today page: {label, ids}
 // Everything the search, type, place and status filters allow, before a category is chosen.
 function matching() {
   const q = $("q").value.trim().toLowerCase(), st = $("st").value, place = $("place").value;
   return data.rows.filter(r => { const m = marks[id(r)];
-    return [r.company, r.title, r.own?.name, r.sheet?.phone].join(" ").toLowerCase().includes(q) && (!only || only.ids.has(id(r))) && (!$("sector").value || r.sector === $("sector").value) && (!place || (r.places || []).includes(place)) && (!$("own").value || ($("own").value === "-" ? !r.own?.owner : r.own?.owner === $("own").value)) && (!$("size").value || sizeOf(r) === $("size").value) && (!$("occ").value || r.offer?.occasion === $("occ").value) && (!$("fest").value || fitsFestival(r, $("fest").value))
+    return [r.company, r.title, r.own?.name, r.sheet?.phone, r.sheet?.email, r.own?.site].join(" ").toLowerCase().includes(q) && (!only || only.ids.has(id(r))) && (!$("sector").value || r.sector === $("sector").value) && (!place || (r.places || []).includes(place)) && (!$("own").value || ($("own").value === "-" ? !r.own?.owner : r.own?.owner === $("own").value)) && (!$("size").value || sizeOf(r) === $("size").value) && (!$("occ").value || r.offer?.occasion === $("occ").value) && (!$("fest").value || fitsFestival(r, $("fest").value))
       && (!st || (st === "open" ? !m : st === "due" ? isDue(r) : st === "done" ? [...ACTIVE, "Won", "Lost"].includes(m) : st === "active" ? ACTIVE.includes(m) : st === "closed" ? ["Won", "Lost"].includes(m) : m === st)) });
 }
 function shown() {
@@ -204,7 +204,7 @@ function editor(r) {
     const own = r.own || {}, won = marks[id(r)] === "Won", first = {value: own.value, owner: own.owner, site: own.site, staff: own.staff, stock: own.stock, low: own.low, name: own.name, role: own.role, phone: own.phone || r.sheet?.phone, email: own.email || r.sheet?.email, linkedin: own.linkedin || r.sheet?.person};
     const form = el("form", "grid", ""), at = contactFields(form, {...own, phone: own.phone || r.sheet?.phone, email: own.email || r.sheet?.email, linkedin: own.linkedin || r.sheet?.person}, []), said = el("p", "wide", "");
     const [ownerBox, owner] = field("Owner", "select", own.owner, () => {}, [["", names().length ? "Nobody yet" : "Add your team in Report"], ...names().map(n => [n, n])]);
-    const [valueBox, value] = field("Order value, such as 12L", "input", own.value ? rupees(own.value).replace("₹", "") : "", () => {}); at.value = value; at.owner = owner; owner.disabled = !can("assign"); if (!can("money")) valueBox.hidden = true; form.append(ownerBox, valueBox);
+    const [valueBox, value] = field("Order value, such as 12L", "input", own.value ? own.value.toLocaleString("en-IN") : "", () => {}); at.value = value; at.owner = owner; owner.disabled = !can("assign"); if (!can("money")) valueBox.hidden = true; form.append(ownerBox, valueBox);
     { const [f, x] = field("Employees, if you know", "input", own.staff ?? "", () => {}); x.type = "number"; x.min = 0; at.staff = x; form.append(f) }
     if (won) for (const [k, label] of [["stock", "Kits we hold for them"], ["low", "Tell me when only this many are left"]]) { const [f, x] = field(label, "input", own[k] ?? "", () => {}); x.type = "number"; x.min = 0; at[k] = x; form.append(f) }
     const [noteBox, note] = field("Add a note", "textarea", "", () => {}); note.maxLength = 1000; noteBox.classList.add("wide"); form.append(noteBox);
@@ -233,7 +233,7 @@ const sentAsk = (r, question = "Did you send it?") => marks[id(r)] || !can("stat
 function sendButtons(r, text) {
   const out = [], go = (label, href) => { const a = el("a", "", label); a.href = href(); a.target = "_blank"; a.rel = "noreferrer"; a.onclick = () => { a.href = href(); seen(r, label.includes("email") ? "email" : "whatsapp"); sentAsk(r) }; out.push(a) }, mail = (r.sheet?.email || publicEmail(r)).match(/^[^\s@?&]+@[^\s@?&]+$/)?.[0] || "";
   go(dial(r.sheet?.phone) ? "Open in WhatsApp" : "Open in WhatsApp and choose a contact", () => `https://wa.me/${dial(r.sheet?.phone)}?text=${encodeURIComponent(text().replace(/^\s*subject\s*:.*\n+/i, ""))}`);
-  if (data.wa && r.id && dial(r.sheet?.phone)) out.push(button("Send from the app", () => openChat(dial(r.sheet.phone), text().replace(/^\s*subject\s*:.*\n+/i, ""), r)));
+  if (data.wa && r.id && dial(r.sheet?.phone).length > 10) out.push(button("Send from the app", () => openChat(dial(r.sheet.phone), text().replace(/^\s*subject\s*:.*\n+/i, ""), r)));
   go("Open in email", () => { const m = /^\s*subject\s*:\s*(.+)\n+([\s\S]*)$/i.exec(text()); return `mailto:${encodeURIComponent(mail).replace("%40", "@")}?subject=${encodeURIComponent(m ? m[1].trim() : "A gifting idea for " + r.company)}&body=${encodeURIComponent(m ? m[2] : text())}` });
   return out;
 }
@@ -286,7 +286,7 @@ function lead(r, where) {
   const acts = el("div", "acts", ""), go = (text, href, how) => { const a = el("a", "btn", text); a.href = href; if (href.startsWith("https:")) { a.target = "_blank"; a.rel = "noreferrer" } a.addEventListener("click", () => { seen(r, how); if (how === "call") sentAsk(r, "Did you speak to them?"); else if (how !== "linkedin") sentAsk(r) }); acts.append(a) };
   if (phone) go(sheet.phone ? "Call" : "Call their office", "tel:" + (dial(phone) ? "+" + dial(phone) : phone), "call");
   if (dial(sheet.phone)) go("WhatsApp", "https://wa.me/" + dial(sheet.phone), "whatsapp");
-  if (r.id && dial(sheet.phone) && data.wa) acts.append(chatButton(r));
+  if (r.id && dial(sheet.phone).length > 10 && data.wa) acts.append(chatButton(r));
   if (/^[^\s@]+@[^\s@]+$/.test(mail)) go(sheet.email ? "Email" : "Email " + mail.split("@")[0] + "@", "mailto:" + encodeURIComponent(mail).replace("%40", "@"), "email");
   if ((sheet.person || "").startsWith("https://")) go("Contact on LinkedIn", sheet.person, "linkedin");
   else if ((r.find_contact || "").startsWith("https://")) go("Find on LinkedIn", r.find_contact, "linkedin");
@@ -607,6 +607,7 @@ function restoreFilters() {
   let f = {}; try { f = JSON.parse(sessionStorage.filters || "{}") } catch {}
   if (f.cat) cat = f.cat === "best" ? "Hot" : f.cat;
   for (const i of FILTERS) if (f[i] !== undefined) { $(i).value = f[i]; if ($(i).selectedIndex === -1) $(i).selectedIndex = 0 }
+  if (!can("all")) $("own").value = "";   // this choice is hidden for them
 }
 addEventListener("pagehide", () => { if (data) saveFilters() });
 let signedName = "";   // set for people with a sign-in of their own
@@ -682,9 +683,9 @@ const LEAD_COLS = ["grade", "score", "company", "sector", "employees", "size", "
 const EVENT_COLS = ["name", "score", "start", "end", "city", "venue", "kind", "fit", "who", "organiser", "contact", "official", "note", "url", "status", "owner", "follow", "result", "notes"];
 const eventRows = list => list.map(e => ({...e, score: rate(e).points, status: evMarks[e.name] || "To decide", owner: planOf(e).owner, follow: planOf(e).follow, result: planOf(e).result, notes: planOf(e).note}));
 const LEAD_FILE = ["company", "status", "follow_up", "loss_reason", "contact_checked", "contact_name", "job_title", "owner", "order_value", "kits_held", "team_notes", "message", "phone", "email", "website", "public_people", "public_phones", "public_emails", "places", ...LEAD_COLS.filter(c => c !== "company")];
-const leadRows = list => list.map(r => ({...r, status: stageName(marks[id(r)]), employees: r.staff?.count, occasion: r.offer?.occasion, budget_min: r.offer?.min || "", budget_max: r.offer?.max || "", loss_reason: r.own?.lost?.reason, contact_checked: checkedAt(r) ? iso(new Date(checkedAt(r))) : "", follow_up: r.follow, contact_name: r.own?.name, job_title: r.own?.role, owner: r.own?.owner, order_value: r.own?.value, kits_held: r.own?.stock, team_notes: (r.own?.notes || []).map(n => `${iso(new Date(n.at))} ${n.by || ""}: ${n.text}`).join(" | "), message: r.sheet?.line, phone: r.sheet?.phone, email: r.sheet?.email, website: r.found?.site, public_phones: r.found?.phones?.map(x => x.value).join(", "), public_emails: r.found?.emails?.map(x => x.value).join(", "), public_people: r.found?.people?.map(x => `${x.name}, ${x.role}`).join("; "), signals: r.signals.join(", "), places: (r.places || []).join(", ")}));
+const leadRows = list => list.map(r => ({...r, status: stageName(marks[id(r)]), employees: r.staff?.count, occasion: r.offer?.occasion, budget_min: r.offer?.min || "", budget_max: r.offer?.max || "", loss_reason: r.own?.lost?.reason, contact_checked: checkedAt(r) ? iso(new Date(checkedAt(r))) : "", follow_up: r.follow, contact_name: r.own?.name, job_title: r.own?.role, owner: r.own?.owner, order_value: r.own?.value, kits_held: r.own?.stock, team_notes: (r.own?.notes || []).map(n => `${iso(new Date(n.at))} ${n.by || ""}: ${n.text}`).join(" | "), message: r.sheet?.line, phone: r.sheet?.phone, email: r.sheet?.email, website: r.own?.site || r.found?.site, public_phones: r.found?.phones?.map(x => x.value).join(", "), public_emails: r.found?.emails?.map(x => x.value).join(", "), public_people: r.found?.people?.map(x => `${x.name}, ${x.role}`).join("; "), signals: r.signals.join(", "), places: (r.places || []).join(", ")}));
 $("csv").onclick = () => download("Leads", "leads.csv", LEAD_FILE, leadRows(shown()), filterWords());
-$("toCrm").onclick = async () => { const rows = shown().filter(r => r.id); if (!confirm(`Send ${many(rows.length, "lead", "leads")} to your connected CRM? Each one arrives as a new company.`)) return; try { const a = await api("/export", {what: "Leads to the CRM", count: rows.length, filters: filterWords(), ids: rows.map(r => r.id)}); tellAll(`${many(a.sent, "lead is", "leads are")} on the way to your CRM.`) } catch (x) { tellAll(x.status ? x.message : "The server could not be reached.") } };
+$("toCrm").onclick = async () => { const rows = shown().filter(r => r.id); if (!confirm(`Send ${many(rows.length, "lead", "leads")} to your connected CRM? Each one arrives as a new company.`)) return; try { let sent = 0; for (let i = 0; i < rows.length; i += 1000) { const ids = rows.slice(i, i + 1000).map(r => r.id); sent += (await api("/export", {what: "Leads to the CRM", count: ids.length, filters: filterWords(), ids})).sent } tellAll(`${many(sent, "lead is", "leads are")} on the way to your CRM.`) } catch (x) { tellAll(x.status ? x.message : "The server could not be reached.") } };
 $("evCsv").onclick = () => download("Events", "south-india-events.csv", EVENT_COLS, eventRows(shownEvents()));
 $("rpEvents").onclick = () => download("Events report", "events-report.csv", EVENT_COLS, eventRows(byScore(inReport())));
 $("rpLeads").onclick = () => download("All companies", "companies-report.csv", LEAD_FILE, leadRows(leads()));

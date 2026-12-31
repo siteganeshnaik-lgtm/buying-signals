@@ -14,8 +14,9 @@ function drawReportTab() {
   if (reportTab === "sales") drawResults(); if (reportTab === "audit") drawAudit();
 }
 async function drawResults() {
-  const out = $("rsOut"); if (!out.childNodes.length) out.append(el("p", "soft", "Adding up…"));
-  let r; try { r = await api("/results?period=" + $("rsPeriod").value) } catch (x) { return out.replaceChildren(el("p", "hot", x.status ? x.message : "The server could not be reached.")) }
+  const out = $("rsOut"), mine = drawResults.last = {}; if (!out.childNodes.length) out.append(el("p", "soft", "Adding up…"));
+  let r; try { r = await api("/results?period=" + $("rsPeriod").value) } catch (x) { if (drawResults.last === mine) return out.replaceChildren(el("p", "hot", x.status ? x.message : "The server could not be reached.")) }
+  if (drawResults.last !== mine) return;   // another period was chosen meanwhile
   const f = r.funnel, c = f.chosen, more = !["week", "month"].includes(r.period), stats = el("div", "stats", ""), tile = (n, text) => { const d = el("div", "", ""); d.append(el("b", "", n), text); stats.append(d) };
   tile(percent(r.hot.fast, r.hot.counted), `of Hot leads contacted within 24 hours (${r.hot.fast} of ${r.hot.counted})`); tile(percent(c.replies, c.contacted), `of contacted companies replied, ${PERIODS[r.period]}`); tile(f.week.meetings, "meetings this week"); tile(f.week.quotes, "quotes sent this week");
   const won = r.signals.reduce((n, s) => n + s.value, 0), part = (name, note, body) => [el("h2", "", name), ...(note ? [el("p", "soft", note)] : []), body], none = t => el("p", "soft card", t);

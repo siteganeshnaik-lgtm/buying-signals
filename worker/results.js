@@ -29,5 +29,5 @@ export function results(store, me, period, isoDay) {
   const hot = store.all("SELECT * FROM hot WHERE at >= ? AND at <= ?", from, now - DAY).filter(h => byId.has(h.id));
   return {period, funnel: {week: funnel(since("week", now, isoDay)), month: funnel(since("month", now, isoDay)), chosen: funnel(from)}, money,
     signals: Object.entries(signals).map(([name, s]) => ({name, ...s})).sort((a, b) => b.value - a.value || b.won - a.won || b.contacted - a.contacted), owners: Object.entries(owners).map(([name, o]) => ({name, ...o})).sort((a, b) => b.value - a.value || b.contacted - a.contacted),
-    hot: {counted: hot.length, fast: hot.filter(h => (first.contacted[h.id] ?? Infinity) - h.at <= DAY).length}, lost: Object.entries(rows.filter(r => r.status === "Lost" && (r.own.lost?.at || 0) >= from).reduce((n, r) => { const k = (r.own.lost.reason || "").split(":")[0]; n[k] = (n[k] || 0) + 1; return n }, {})).sort((a, b) => b[1] - a[1])};
+    hot: {counted: hot.length, fast: hot.filter(h => (first.contacted[h.id] ?? Infinity) - h.at <= DAY).length}, lost: Object.entries(rows.filter(r => r.status === "Lost" && (r.own.lost?.at || 0) >= from).reduce((n, r) => { const k = String(r.own.lost?.reason || "No reason given").split(":")[0]; n[k] = (n[k] || 0) + 1; return n }, {})).sort((a, b) => b[1] - a[1])};
 }
