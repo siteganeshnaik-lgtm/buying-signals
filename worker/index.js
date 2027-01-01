@@ -15,6 +15,8 @@ export default {
   },
 };
 
+/** Version 2 of the lookup could take the website of a company with a similar name. What it found by itself is checked again, and dropped if it does not hold. */
+const UNSURE = (auto, d) => !!auto && d.v === 2;
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const STATUSES = ["To review", "Contacted", "Replied", "Meeting", "Quoted", "Won", "Lost", "Skipped"];
 const ACTIVE = ["Contacted", "Replied", "Meeting", "Quoted"];
@@ -554,17 +556,19 @@ export class Store extends DurableObject {
     if (auto) { const day = new Date().toISOString().slice(0, 10), used = this.get("guessed"), n = used?.day === day ? used.n : 0; if (n >= 30) return ""; this.set("guessed", {day, n: n + 1}) }
     try { const said = await this.think("You know the official websites of companies in India. Answer with one domain name only, such as example.com, or the word unknown. Never guess.", `Official website of: ${r.company} (${r.sector || "company"}, ${(r.places || []).join(", ") || "India"})`, 60); return /\b([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b/i.exec(said)?.[1] || "" } catch { return "" }
   }
-  /** The next company to look up by itself: the strongest one not looked up yet, or not for 90 days. Where no email or phone was found, again after 21 days, and at once when the way of looking has improved. One a minute, at most 300 a day. */
+  /** The next company to look up by itself: the strongest one not looked up yet, or not for 90 days. Where no email or phone was found, again after 21 days, and at once when the way of looking has improved. One a minute, at most 300 a day, and 100 more for new companies. */
   nextFind() {
-    if (this.all("SELECT count(*) n FROM found WHERE auto = 1 AND at > ?", Date.now() - DAY)[0].n >= 300) return null;
-    const done = this.all("SELECT id, data, at FROM found WHERE at > ? AND data LIKE '%sized%'", Date.now() - 90 * DAY).filter(f => { const d = JSON.parse(f.data); return d.emails?.length || d.phones?.length || (d.v === LOOKUP && f.at > Date.now() - 21 * DAY) }), skip = new Set(done.map(f => f.id));
-    return this.full(this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped'").filter(l => !skip.has(l.id))).find(r => r.company && r.signals?.length)?.id || null;
+const today = this.all("SELECT count(*) n FROM found WHERE auto = 1 AND at > ?", Date.now() - DAY)[0].n; if (today >= 400) return null;
+    const rows = this.all("SELECT id, data, at, auto FROM found"), known = new Set(rows.map(f => f.id));
+    const done = rows.filter(f => { const d = JSON.parse(f.data); return f.at > Date.now() - 90 * DAY && d.sized && (UNSURE(f.auto, d) ? false : d.emails?.length || d.phones?.length || (d.v === LOOKUP && f.at > Date.now() - 21 * DAY)) }), skip = new Set(done.map(f => f.id));
+    // The last 100 of the day are kept for companies that are new, so that a fresh lead never waits behind old ones.
+    return this.full(this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped'").filter(l => !skip.has(l.id) && (today < 300 || !known.has(l.id)))).find(r => r.company && r.signals?.length)?.id || null;
   }
   async findOne() {
     const id = this.nextFind(); this.set("findAt", id ? Date.now() + MIN : 0); if (!id) return;
     let ok = true; try { await this.find({id, auto: true}) } catch { ok = false }
     // A site that refused or failed counts as looked up too, so that it is not asked again and again.
-    if (!ok) { const [f] = this.all("SELECT data FROM found WHERE id = ?", id), [l] = this.all("SELECT data FROM leads WHERE id = ?", id), had = f ? JSON.parse(f.data) : {site: "", emails: [], phones: [], people: [], at: Date.now()}; if (l) { const staff = had.staff || await this.wikidata(JSON.parse(l.data).company); this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, 1)", id, JSON.stringify({...had, staff, sized: 1, v: LOOKUP}), Date.now()); if (staff) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), id) } }
+    if (!ok) { const [f] = this.all("SELECT data, auto FROM found WHERE id = ?", id), [l] = this.all("SELECT data FROM leads WHERE id = ?", id), had = f && !UNSURE(f.auto, JSON.parse(f.data)) ? JSON.parse(f.data) : {site: "", emails: [], phones: [], people: [], at: Date.now()}; if (l) { const staff = had.staff || await this.wikidata(JSON.parse(l.data).company); this.sql.exec("INSERT OR REPLACE INTO found VALUES(?, ?, ?, 1)", id, JSON.stringify({...had, staff, sized: 1, v: LOOKUP}), Date.now()); if (staff) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), id) } }
   }
 
   // ---- Do not contact. For people only a fingerprint is kept, so that the same details cannot come back. Companies and domains are kept by name.

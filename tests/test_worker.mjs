@@ -231,7 +231,7 @@ test("the score follows the news, says why, and old news is no longer a reason t
   const ad = {signals: ["Hiring"], source: "Shine + Naukri", title: "Acme: HR Manager", date: at(1)};   // one vacancy is not a hiring drive
   assert.equal(rate(ad, {now}).grade, "Cold"); assert.equal(rate({...ad, title: "Acme: Mega Walk-In for freshers"}, {now}).grade, "Warm"); assert.equal(rate(ad, {now, named: true}).grade, "Warm");
   const office = {signals: ["New office", "Hiring"], title: "Acme leases 6.55 lakh sq ft office space in Bengaluru", why: "New office. Also: 19 new openings in 30 days"};
-  assert.equal(estimate(office, null).count, 6550); assert.equal(estimate({...office, title: "X leases 3 lakh sq ft to Acme, Beta and five other firms"}, null).count, 0);
+  assert.equal(estimate({signals: ["New office"], title: "UST opens 450-seat office"}, null).count, 450); assert.equal(estimate({signals: ["Big order win"], title: "RPP wins contract to build 240 homes"}, null).count, 0); assert.equal(estimate(office, null).count, 6550); assert.equal(estimate({...office, title: "X leases 3 lakh sq ft to Acme, Beta and five other firms"}, null).count, 0);
   const e = estimate(big, {min: 500, max: 1000}); assert.deepEqual([e.count, e.min, e.max], [200, 100000, 200000]); assert.equal(estimate({signals: ["Funding"], title: "Raises ₹50 crore"}, {min: 1, max: 2}).count, 0);
 });
 
@@ -279,6 +279,9 @@ test("more websites and contacts are found, and only on pages that belong to the
     web({"https://zentrix.org/": "<title>Zentrix</title>Bengaluru, India. +91 80 4123 4567 mail hello@zentrix.co.in"}); a = await lookup({company: "Zentrix"}, "", {}); assert.deepEqual([list(a.emails), [...a.phones.values()].map(x => x.value)], [["hello@zentrix.co.in"], ["+91 80412 34567"]]);
     // The AI's guess is checked in the same way, and one company never needs more requests than the server may make.
     web({"https://wrong.com/": "<title>Another firm</title>India"}); seen.length = 0; assert.equal(await lookup({company: "Zentrix"}, "", {guess: () => "wrong.com"}), null); assert.ok(seen.includes("https://wrong.com/") && seen.length < 45, String(seen.length));
+    // Sharing one word with another company is not enough, and a school of the same name in another city is another school.
+    web({"https://southwood.in/": "<title>South Wood Exports</title>India"}); assert.equal(await lookup({company: "South Indian Bank"}, "", {guess: () => "southwood.in"}), null);
+    for (const [city, at] of [["", "Kochi"], ["Chennai", "Kochi"], ["Chennai", null]]) { web({"https://stmary.in/": "<title>x</title>"}); assert.equal(await lookup({company: "St Marys School", places: at ? [at] : []}, "", {places: () => [["St Marys School", "School", city, "", "https://stmary.in/"]]}), null) }
     // A foreign number of ten digits is not taken for an Indian one.
     web({"https://zentrix.com/": "<title>Zentrix</title>Phone: 6505551234"}); assert.equal((await lookup({company: "Zentrix"}, "", {})).phones.size, 0);
   } finally { globalThis.fetch = was }
@@ -288,6 +291,11 @@ test("companies without an email or phone are looked up again by themselves", as
   await ingest([lead("Acme")]); answer = u => new Response("", {status: 404}); const id = store.all("SELECT id FROM leads")[0].id;
   clock += 61e3; await store.alarm(); assert.equal(store.nextFind(), null); clock += 22 * 24 * HOUR; assert.equal(store.nextFind(), id);
   store.sql.exec("UPDATE found SET at = ?, data = ? WHERE id = ?", clock, JSON.stringify({emails: [], phones: [], people: [], sized: 1}), id); assert.equal(store.nextFind(), id);   // looked up the old way
+  // What version 2 found by itself is checked again, and a wrong find goes away.
+  store.sql.exec("UPDATE found SET auto = 1, data = ? WHERE id = ?", JSON.stringify({emails: [{value: "x@other.in"}], phones: [], people: [], sized: 1, v: 2}), id); assert.equal(store.nextFind(), id); await store.findOne(); assert.equal(JSON.parse(store.all("SELECT data FROM found")[0].data).emails.length, 0); assert.equal(store.nextFind(), null);
+  // New companies still get their turn when 300 were looked up today, and nobody after 400.
+  for (let i = 0; i < 300; i++) store.sql.exec("INSERT INTO found VALUES(?, '{}', ?, 1)", "x" + i, clock); await ingest([lead("Acme"), lead("Newcomer")]); for (let i = 0; i < 300; i++) store.sql.exec("INSERT OR REPLACE INTO found VALUES(?, '{}', ?, 1)", "x" + i, clock);
+  const fresh = store.all("SELECT id FROM leads WHERE id != ?", id)[0].id; assert.equal(store.nextFind(), fresh); for (let i = 300; i < 401; i++) store.sql.exec("INSERT INTO found VALUES(?, '{}', ?, 1)", "x" + i, clock); assert.equal(store.nextFind(), null);
   store.sql.exec("UPDATE found SET data = ? WHERE id = ?", JSON.stringify({emails: [{value: "hr@acme.com"}], phones: [], people: [], sized: 1}), id); assert.equal(store.nextFind(), null);
 });
 

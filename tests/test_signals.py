@@ -37,6 +37,8 @@ class T(unittest.TestCase):
             "Scaler leases 10.47 lakh sq ft in Wipro campus in Bengaluru for 30 years to set up university": "Scaler",
             "AdOnMo to merge into Tiger Global-backed Mygate": "AdOnMo",
             "India's Black Box CEO Plans to Add 1,000 Employees": "Black Box", "Movements. Fernandez Hospital names Neena Chakraborty as CHRO": "Fernandez Hospital",
+            "Spactech start-up Pixxel to set up its factory in Karnataka": "Pixxel", "Taj Hampi Resort and Spa Opens in Karnataka": "Taj Hampi Resort and Spa",
+            "RPP Infra-Led JV Wins ₹111 Crore": "RPP Infra", "RPP Infra JV wins ₹111 crore": "RPP Infra", "Karnataka's first government-run IVF centre inaugurated at Hubballi": "",
             "Telangana Deputy CM Unveils Epic International Hospitals in Hyderabad": "", "Global Chip Giants Rush To Hire Indian Engineers": "", "When a startup raises millions": "",
             "Hyderabad-based company gets grant": "", "India’s magnet plant opens in Hyderabad": "",
             "This Farm Startup Raises $4M": "", "Why the market is falling": "", "India to hire 1,000 staff": "",
@@ -71,6 +73,7 @@ class T(unittest.TestCase):
     def test_same_company(self):
         self.assertTrue(s.same_company("Norton", "Norton Motorcycles"))
         self.assertTrue(s.same_company("Cellecor Gadgets Limited", "Cellecor Gadgets"))
+        self.assertTrue(s.same_company("KISNA Diamond & Gold Jewellery", "KISNA Diamond And Gold Jewellery"))
         self.assertFalse(s.same_company("TVS Electronics", "TVS Motor"))
 
     def test_collect(self):

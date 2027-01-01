@@ -98,22 +98,23 @@ def company(title):
     first, comma, rest = name.partition(", ")
     # 'Acme, a Pune start-up, raises' starts with the name; 'After 18 months, Acme raises' ends with it.
     name = name.split(", ")[-1] if comma and re.match(r"(?i)(after|in|with|as|from|at)\b", first) else first
-    name = re.sub(r"^(?:.*\b(?i:startup|firm|platform|company|maker|brand)\s+)(?=[A-Z0-9])", "", name)
-    name = re.sub(r"^\S+(?:[’']s|-owned|-backed|-based|-bound)\s+(?=[A-Z])", "", name)
+    name = re.sub(r"\b(Resort|Hotel|Hotels|Resorts) and (?=Spa\b)", "\\1\x01and\x01", name)
+    name = re.sub(r"^(?:.*\b(?i:start-up|startup|firm|platform|company|maker|brand)\s+)(?=[A-Z0-9])", "", name)
+    name = re.sub(r"^\S+(?:[’']s|-owned|-backed|-based|-bound|-run)\s+(?=[A-Z])", "", name)
     # In 'Jaipur healthtech Zoomedo' the name follows the lowercase word; in 'MCIA looking' it comes before.
     runs = [x.strip() for x in re.split(r"(?:(?<=\s)|^)[a-z]+(?=\s|$)", name) if x.strip()]
     name = runs[-1].strip(" ,:'\"") if runs else ""
     name = name.replace("\x01", " ")
     name = re.sub(r"^.*\b[A-Za-z]{4,}\. (?=[A-Z])", "", name)   # 'Movements. Fernandez Hospital'
-    name = re.sub(r"\s+(CEO|CFO|MD|chairman|founder)$", "", name, flags=re.I)
+    name = re.sub(r"(\s+(CEO|CFO|MD|chairman|founder|subsidiary)|(-led)?\s+JV)$", "", name, flags=re.I)
     # A politician, a crowd or a whole sentence, not one company.
     if re.search(r"(?i)\b(CM|minister|companies|firms|startups|giants|majors?|rush|rewrites|set|1st|first)$|\b(CM|minister|rewrites|giants)\b", name):
         return ""
     # Not buyers: people who cut ribbons, sums of money, and words too general to be a name. '3M', '1mg' and 'Union Bank' are names.
     if re.match(r"(?i)(cm|pm|mp|dy|deputy|chief|mayor|governor|collector|president|actor|minister|union(?! bank))\b|([₹$]|\d[\d,.]*(?:\W|$)|rs\.?\s|inr\s|usd\s)|(new |private |the |city |us |uk |india )?"
-                r"(hospital|hospitals|school|schools|college|university|hotel|hotels|developer|developers|builder|company|firm|bank|startup|group|realty)$", name):
+                r"(hospital|hospitals|school|schools|college|university|hotel|hotels|ivf|spa|developer|developers|builder|company|firm|bank|startup|group|realty)$", name):
         return ""
-    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|when|india|india[’']s|indian|govt|guv)$|this\s|.*-based$|.*[’']s$", name):
+    if len(name.split()) > 5 or re.match(r"(?i)(this|these|why|how|when|india|india[’']s|indian|govt|guv)$|this\s|(government|govt|state)-|.*-based$|.*[’']s$", name):
         return ""
     return name
 
@@ -122,7 +123,7 @@ def same_company(a, b):
     """'Norton' = 'Norton Motorcycles' = 'TVS Motor Norton Motorcycles'."""
     if re.sub(r"[\W_]", "", a.lower()) == re.sub(r"[\W_]", "", b.lower()) != "":
         return True  # also covers short names such as DSP; the sheet cannot take one name twice
-    a, b = (re.sub(r"\b(limited|ltd|pvt|private|inc|group|india)\b|[^\w\s]", "", x.lower()).split() for x in (a, b))
+    a, b = (re.sub(r"\b(limited|ltd|pvt|private|inc|group|india|and)\b|[^\w\s]", "", x.lower()).split() for x in (a, b))
     a, b = sorted((a, b), key=len)
     return bool(a) and len("".join(a)) >= 4 and (b[:len(a)] == a or b[-len(a):] == a)
 

@@ -2,7 +2,7 @@
 import {allowed, base, pageTitle, readContacts, readPeople, usefulLinks} from "./insight.js";
 
 /** Raise this when looking gets better: companies without an email or phone are then looked up again by themselves. */
-export const LOOKUP = 2;
+export const LOOKUP = 3;
 const MOST = 36;   // pages asked for one company; the server may make 50 requests at a time
 const words = name => String(name || "").toLowerCase().replace(/\b(limited|ltd|pvt|private|inc|group|india)\b|[^\p{L}\p{N}_\s]/gu, "").split(/\s+/).filter(Boolean);
 const flat = s => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
@@ -43,10 +43,12 @@ async function website(r, given, read, {places, guess}) {
     if (!host || seen.has(host) || !HOST.test(host) || OTHERS.test(host)) return null; seen.add(host);
     let p = await read("https://" + host + "/"); if (p.refused && given) return p; if (!p.html) p = await read("https://www." + host + "/");
     if (!p.html) return null; const title = flat(pageTitle(p.html));
-    return sure || (title.includes(name) || (first.length >= 5 && title.includes(first))) && (!rare || INDIA.test(p.html)) ? p : null;
+    // One shared word, such as "South" or "Global", is not enough where the address itself was only a guess.
+    const fits = title.includes(name) || (rare ? words(r.company).filter(w => flat(w).length > 2).every(w => title.includes(flat(w))) : first.length >= 5 && title.includes(first));
+    return sure || name && fits && (!rare || INDIA.test(p.html)) ? p : null;
   };
   if (given) return open(given, true);
-  const listed = (await places?.() || []).filter(p => flat(p[0]) === flat(r.company) && p[4] && (!p[2] || !(r.places || []).length || r.places.includes(p[2])));
+  const listed = (await places?.() || []).filter(p => flat(p[0]) === flat(r.company) && p[4] && p[2] && (r.places || []).includes(p[2]));   // many schools share a name, so the city must fit too
   if (listed.length === 1) { try { const p = await open(base(new URL(listed[0][4]).hostname), true); if (p) return p } catch {} }
   const usual = /^[a-z0-9]{4,30}$/.test(name) ? [".com", ".in", ".co.in"].map(x => name + x) : [];
   for (const host of usual) { const p = await open(host); if (p) return p }

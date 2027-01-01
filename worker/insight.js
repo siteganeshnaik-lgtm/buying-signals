@@ -50,9 +50,9 @@ const COMMON = {min: 800, max: 2000};
 /** What to offer and roughly how many, only where the news gives a number to count from. */
 export function estimate(r, kit, staff = null) {
   const s = (r.signals || [])[0], gift = GIFT[s] || "Corporate gifts and kits", c = counts(r), each = kit?.max ? {...kit, guess: false} : {...COMMON, guess: true};
-  const office = c.area >= 1000 && (r.signals || []).includes("New office"), shared = /\band (\w+ )?other (firms|companies|tenants)\b/i.test(r.title || "");
+  const seats = num(/(\d[\d,]*)[\s-]?seat(?:er|s)?\b/i.exec(r.title || "")?.[1] || 0), office = c.area >= 1000 && (r.signals || []).includes("New office"), shared = /\band (\w+ )?other (firms|companies|tenants)\b/i.test(r.title || "");
   // The size of a new office says more than the jobs open there this month. A lease shared by several firms says nothing about one of them.
-  const [count, basis] = office ? shared ? [0, ""] : [Math.round(c.area / 100 / 10) * 10, "one seat for every 100 sq ft of the office, a rough guide"] : c.people >= 10 ? [c.people, `${c.people.toLocaleString("en-IN")} people or openings in the news`] : c.homes ? [c.homes, `${c.homes.toLocaleString("en-IN")} homes in the news`] : c.students ? [c.students, `${c.students.toLocaleString("en-IN")} students in the news`]
+  const [count, basis] = office ? shared ? [0, ""] : [Math.round(c.area / 100 / 10) * 10, "one seat for every 100 sq ft of the office, a rough guide"] : seats && (r.signals || []).includes("New office") ? [seats, "seats in the new office"] : c.people >= 10 ? [c.people, `${c.people.toLocaleString("en-IN")} people or openings in the news`] : c.homes && !(r.signals || []).includes("Big order win") ? [c.homes, `${c.homes.toLocaleString("en-IN")} homes in the news`] : c.students ? [c.students, `${c.students.toLocaleString("en-IN")} students in the news`]
     // Occasions for everyone who works there. A worldwide number says little about one office, so large ones are left out.
     : staff && !staff.world && staff.count <= 5000 && [TEAM, YEARS].includes(OCCASION[s]) ? [staff.count, "one for each employee"] : [0, ""];
   return {gift, occasion: OCCASION[s] || CLIENTS, why: WHY[s] || "", count, basis, each, min: count * each.min, max: count * each.max};
