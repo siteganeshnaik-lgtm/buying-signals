@@ -39,6 +39,11 @@ def fake(url):
 
 
 class T(unittest.TestCase):
+    def test_broken_characters_in_a_headline(self):
+        self.assertEqual(s.strip_tags("Invest Over â‚¹820 Crore â€“ CafÃ©"), "Invest Over ₹820 Crore – Café")
+        for fine in ("₹820 Crore – Café", "Âge d'or", "Pâtisserie São Paulo"):
+            self.assertEqual(s.strip_tags(fine), fine)
+
     def test_company(self):
         for title, name in {
             "Healthcare Startup Zoomedo Raises $350,000": "Zoomedo",

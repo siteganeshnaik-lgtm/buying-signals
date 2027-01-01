@@ -50,8 +50,20 @@ def get(url):
             time.sleep(wait)  # asked to slow down
 
 
+def ungarble(s):
+    """Some newspapers publish broken headlines, such as "â‚¹820 Crore" for "₹820 Crore"."""
+
+    def repair(m):
+        try:
+            return m[0].encode("cp1252").decode()
+        except UnicodeError:
+            return m[0]
+
+    return re.sub(r"[ÂÃ][^\x00-\x7f]|â[^\x00-\x7f]{2}", repair, s)
+
+
 def strip_tags(s):
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s or ""))).strip()
+    return re.sub(r"\s+", " ", ungarble(html.unescape(re.sub(r"<[^>]+>", " ", s or "")))).strip()
 
 
 def parse_news(data):
