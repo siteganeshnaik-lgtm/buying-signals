@@ -38,7 +38,7 @@ export const finder = {
           : "Their website could not be found. Type its address and try again.",
       );
     if (this.domainBlocked(got.host)) throw new Refused(409, BLOCKED);
-    const { emails, phones, people, staff } = got;
+    const { emails, phones, people, staff, founded } = got;
     const order = ["HR", "Purchase and admin", "Marketing", "Named or other", "General"],
       list = (await this.keepAllowed([...emails.values()], (e) => ({ email: e.value })))
         .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
@@ -64,6 +64,7 @@ export const finder = {
         .slice(0, 8),
       mail,
       staff: staff || (await this.wikidata(r.company)),
+      founded,
       sized: 1,
       v: LOOKUP,
       pages: got.pages,
@@ -168,7 +169,10 @@ export const finder = {
         this.all("SELECT * FROM leads WHERE live > 0 AND status != 'Skipped'").filter(
           (l) => !skip.has(l.id) && (today < 300 || !known.has(l.id)),
         ),
-      ).find((r) => r.company && r.signals?.length)?.id || null
+      ).find((r) => r.company && r.signals?.length)?.id ||
+      // With nothing else to do: websites read before the app looked for the founding year, at most 200 a day.
+      (today < 200 && rows.find((f) => JSON.parse(f.data).site && JSON.parse(f.data).founded === undefined)?.id) ||
+      null
     );
   },
 
@@ -195,7 +199,7 @@ export const finder = {
         this.sql.exec(
           "INSERT OR REPLACE INTO found VALUES(?, ?, ?, 1)",
           id,
-          JSON.stringify({ ...had, staff, sized: 1, v: LOOKUP }),
+          JSON.stringify({ ...had, staff, founded: had.founded || null, sized: 1, v: LOOKUP }),
           Date.now(),
         );
         if (staff) this.sql.exec("UPDATE leads SET changed = ? WHERE id = ?", Date.now(), id);

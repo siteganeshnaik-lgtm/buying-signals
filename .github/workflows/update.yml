@@ -27,12 +27,16 @@ jobs:
       - run: pip install "cryptography>=44"
       - run: python tests/test_signals.py
       - run: python tests/test_jobsites.py
+      - run: python tests/test_feeds.py
       - run: python tests/test_event_news.py
       - run: python tests/test_event_history.py
       - run: python tests/test_publish.py
-      - run: node --test tests/test_worker.mjs
+      - run: node --test tests/test_worker.mjs tests/test_files.mjs
       - run: python tests/test_events.py
         continue-on-error: true # a bad events edit must not stop the signals
+      # What earlier updates found in public feeds and GDELT (feeds.py). A lead stays longer than its headline does in a feed.
+      - uses: actions/cache@v4
+        with: { path: build/news.json, key: "news-${{ github.run_id }}", restore-keys: news- }
       - run: python signals.py
         env: { SITE_PASSWORD: "${{ secrets.SITE_PASSWORD }}", SHEET_WEBHOOK: "${{ secrets.SHEET_WEBHOOK }}" }
       - name: Publish to Cloudflare

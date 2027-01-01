@@ -17,6 +17,7 @@ const ORDER = [
   "Award win",
   "Funding",
   "Milestone",
+  "New company",
   "Hiring",
 ];
 const title = (s) => ({ Hiring: "Other hiring", Milestone: "Anniversary or milestone" })[s] || s;
@@ -455,7 +456,12 @@ function lead(r, where) {
   if (old && !status) pill("Old news");
   // Seen at once: where they are, the reason to call, the size of the order and whom to ask for. The rest opens with "More".
   // Below that, 1. the company, 2. the news and why it matters, 3. what to pitch, 4. whom to ask for, 5. how old the contact is.
-  fact("Company", [cityOf(r) || "City not known", r.sector || "Industry not known", staffLine(r)].join(" · "));
+  fact(
+    "Company",
+    [cityOf(r) || "City not known", r.sector || "Industry not known", staffLine(r), foundedLine(r)]
+      .filter(Boolean)
+      .join(" · "),
+  );
   const when_ = r.date && r.signals[0] !== "Added by the team" ? short(new Date(r.date)) : "",
     why = [
       r.early ? r.why.replace(", not open yet", "") : r.why,

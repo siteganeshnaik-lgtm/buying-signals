@@ -18,6 +18,7 @@ import { giftflow } from "./store/giftflow.js";
 import { team } from "./store/team.js";
 import { activity } from "./store/activity.js";
 import { ingest } from "./store/ingest.js";
+import { register } from "./store/register.js";
 import { admin } from "./store/admin.js";
 import { api } from "./store/api.js";
 import { webhooks } from "./store/webhooks.js";
@@ -59,6 +60,7 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS steps(id TEXT, status TEXT, was TEXT, at INTEGER, who TEXT, signal TEXT);
       CREATE INDEX IF NOT EXISTS steps_id ON steps(id);
       CREATE TABLE IF NOT EXISTS done(id TEXT, who TEXT, due TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS register(part INTEGER PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS hot(id TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS tries(who TEXT, at INTEGER);${wa.TABLES}`);
     if (this.get("sendKeys") !== 1) {
@@ -183,7 +185,7 @@ export class Store extends DurableObject {
         ),
         own,
         sheet: { line: r.sheet.line, status: r.sheet.status },
-        found: f && { site: f.site, staff: f.staff, at: f.at, emails: [], phones: [], people: [] },
+        found: f && { site: f.site, staff: f.staff, founded: f.founded, at: f.at, emails: [], phones: [], people: [] },
       };
     }
     if (!this.can(me, "money")) {
@@ -206,6 +208,7 @@ export class Store extends DurableObject {
       if (path.startsWith("/v1/")) return await this.api(request, url, path.slice(3));
       if (path.startsWith("/whatsapp/")) return await wa.hook(this, request, url, path.slice(10));
       if (way === "POST /ingest") return await this.ingest(request);
+      if (way === "GET /alerts") return await this.alertsFor(request);
       // The app's own calls. Another site cannot make them with this browser's sign-in.
       if (request.method !== "GET" && request.headers.get("Origin") !== url.origin)
         throw new Refused(403, "This call must come from the app.");
@@ -240,6 +243,10 @@ export class Store extends DurableObject {
         "POST /lead/import": async () => {
           this.need(me, "add");
           return json(await this.importLeads(as(await id()), me));
+        },
+        "POST /register": async () => {
+          this.need(me, "add", "all");
+          return json(await this.takeFile(await id(), me));
         },
         "POST /seen": async () => json(this.seen(await id(), me)),
         "POST /export": async () => json(await this.exported(await id(), me)),
@@ -346,6 +353,7 @@ for (const part of [
   team,
   activity,
   ingest,
+  register,
   admin,
   api,
   webhooks,

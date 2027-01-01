@@ -2,7 +2,7 @@ name: Update the places list
 on:
   schedule: [{ cron: "41 21 3 * *" }] # once a month
   workflow_dispatch:
-  push: { branches: [main], paths: [places.py, .github/workflows/places.yml] }
+  push: { branches: [main], paths: [places.py, founded.py, .github/workflows/places.yml] }
 permissions: { contents: write }
 concurrency: { group: places }
 jobs:
@@ -15,8 +15,10 @@ jobs:
         with: { python-version: "3.13" }
       - run: python tests/test_places.py
       - run: python places.py
+      - run: python founded.py
+        continue-on-error: true # the last list stays
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add web/places.json
-          git diff --cached --quiet || { git commit -m "Update the places list from OpenStreetMap"; git pull --rebase; git push; }
+          git add web/places.json founded.json
+          git diff --cached --quiet || { git commit -m "Update the places and founding dates"; git pull --rebase; git push; }
