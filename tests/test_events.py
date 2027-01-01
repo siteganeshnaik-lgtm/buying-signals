@@ -1,27 +1,37 @@
 """Checks events.json, so a bad edit is caught before the site is published."""
 
 import json
+import unittest
 from datetime import date
 from pathlib import Path
 
-data = json.loads((Path(__file__).parent.parent / "events.json").read_text(encoding="utf-8"))
-date.fromisoformat(data["checked"])
-events = data["events"]
-assert events
-assert len({e["name"] for e in events}) == len(events), "event names must be unique"
-assert [e["start"] or "9999" for e in events] == sorted(e["start"] or "9999" for e in events), (
-    "keep events in date order"
-)
-for e in events:
-    assert e["name"] and e["city"] and e["who"] and e["kind"], e
-    assert e["url"].startswith("https://"), e["name"]
-    assert e["fit"] in ("High", "Medium"), e["name"]
-    if e["end"]:
-        assert date.fromisoformat(e["start"]) <= date.fromisoformat(e["end"]), e["name"]
-    elif e["start"]:
-        date.fromisoformat(e["start"] + "-01")  # only the month is known
-    if e.get("added"):
-        date.fromisoformat(e["added"])
-    if e["official"]:
-        assert e["end"], e["name"] + " is marked official but has no exact date"
-print(len(events), "events OK")
+DATA = json.loads((Path(__file__).parent.parent / "events.json").read_text(encoding="utf-8"))
+EVENTS = DATA["events"]
+
+
+class T(unittest.TestCase):
+    def test_list(self):
+        date.fromisoformat(DATA["checked"])
+        self.assertTrue(EVENTS)
+        names, starts = [e["name"] for e in EVENTS], [e["start"] or "9999" for e in EVENTS]
+        self.assertEqual(len(set(names)), len(names), "event names must be unique")
+        self.assertEqual(starts, sorted(starts), "keep events in date order")
+
+    def test_each_event(self):
+        for e in EVENTS:
+            with self.subTest(e["name"]):
+                self.assertTrue(e["name"] and e["city"] and e["who"] and e["kind"])
+                self.assertTrue(e["url"].startswith("https://"))
+                self.assertIn(e["fit"], ("High", "Medium"))
+                if e["end"]:
+                    self.assertLessEqual(date.fromisoformat(e["start"]), date.fromisoformat(e["end"]))
+                elif e["start"]:
+                    date.fromisoformat(e["start"] + "-01")  # only the month is known
+                if e.get("added"):
+                    date.fromisoformat(e["added"])
+                if e["official"]:
+                    self.assertTrue(e["end"], "marked official but has no exact date")
+
+
+if __name__ == "__main__":
+    unittest.main()

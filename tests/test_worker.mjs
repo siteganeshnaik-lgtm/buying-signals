@@ -750,7 +750,7 @@ test("more websites and contacts are found, and only on pages that belong to the
 
 test("companies without an email or phone are looked up again by themselves", async () => {
   await ingest([lead("Acme")]);
-  answer = (u) => new Response("", { status: 404 });
+  answer = () => new Response("", { status: 404 });
   const id = store.all("SELECT id FROM leads")[0].id;
   clock += 61e3;
   await store.alarm();
@@ -1796,4 +1796,22 @@ test("removing a company deletes its WhatsApp messages, and a foreign 10-digit n
     (await w.chat({ phone: "+65 8123 4567", template: "hello|en", values: ["a", "b"], agreed: true })).status,
     400,
   );
+});
+
+test("importing the same list again adds no second copy of a note", async () => {
+  const cookie = await signIn(),
+    rows = [{ company: "Acme", note: "Met at the fair" }],
+    notes = async () => (await call("/data", null, { cookie })).body.rows[0].own.notes.map((n) => n.text);
+  await ingest([lead("Acme")]);
+  for (let i = 0; i < 2; i++) assert.equal((await call("/lead/import", { rows }, { cookie })).status, 200);
+  assert.deepEqual(await notes(), ["Met at the fair"]);
+  rows[0].note = "Called again";
+  await call("/lead/import", { rows }, { cookie });
+  assert.deepEqual((await notes()).sort(), ["Called again", "Met at the fair"]);
+});
+
+test("a local copy does not look up companies by itself", async () => {
+  store.env.OFFLINE = "1";
+  await ingest([lead("Acme")]);
+  assert.equal(store.get("findAt"), null);
 });

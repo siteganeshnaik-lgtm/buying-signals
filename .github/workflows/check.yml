@@ -1,0 +1,33 @@
+# Checks every branch and pull request. It publishes nothing and needs no secrets.
+name: Check
+on:
+  push: { branches-ignore: [main] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version-file: .python-version }
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: pip install -r requirements-dev.txt
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      # Builds what would be published, without publishing it.
+      - run: npx wrangler deploy --dry-run
+        env: { WRANGLER_SEND_METRICS: "false" }
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci
+      - run: npm run test:browser

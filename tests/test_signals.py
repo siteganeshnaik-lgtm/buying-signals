@@ -275,4 +275,5 @@ class T(unittest.TestCase):
         self.assertEqual(sorted(row["places"]), ["Chennai", "Kochi"])
 
 
-unittest.main()
+if __name__ == "__main__":
+    unittest.main()

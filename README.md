@@ -9,6 +9,18 @@ Finds organisations in South India that are likely to buy soon: hiring, new offi
 - `worker/` is the server on Cloudflare. It keeps the companies, statuses, team notes, sign-ins, API keys and settings in one Durable Object in the owner's Cloudflare account, and gives data only to someone signed in or with an API key.
 - `.github/workflows/update.yml` tests, gathers, publishes and sends, in that order.
 
+## For developers
+
+```sh
+npm ci
+pip install -r requirements-dev.txt
+npm run dev     # the whole app on your own computer, at http://localhost:8787
+npm run seed    # in a second terminal: fills it with made-up companies
+npm run check   # layout, lint and all tests
+```
+
+No Cloudflare account or password is needed for this, and nothing you do there reaches the live app. Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first change, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) to find your way around. **A push to `main` goes live**, so work on a branch.
+
 ## Put it online
 
 1. In **Settings > Secrets and variables > Actions**, add `SITE_PASSWORD` (at least 14 characters) and `CLOUDFLARE_API_TOKEN` (permission: edit Workers Scripts).

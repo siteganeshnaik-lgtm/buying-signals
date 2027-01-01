@@ -124,4 +124,5 @@ class T(unittest.TestCase):
         self.assertEqual({r["signal"] for r in rows}, {"Hiring", "New office"})
 
 
-unittest.main()
+if __name__ == "__main__":
+    unittest.main()
