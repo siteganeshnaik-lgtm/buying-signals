@@ -2,6 +2,8 @@
   // For your own computer only. The live settings are in ../wrangler.jsonc.
   // The AI binding is left out, because it always runs at Cloudflare and needs an account.
   "name": "buying-signals-dev",
+  // Stops the local app from looking up the websites of made-up companies.
+  "vars": { "OFFLINE": "1" },
   "main": "../worker/index.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["global_fetch_strictly_public"],

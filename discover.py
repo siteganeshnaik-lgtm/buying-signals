@@ -65,7 +65,7 @@ def main():
         return 1  # keep the last good list
     good = sorted((x for x in results if (x[1] or 0) >= MIN_OPENINGS), key=lambda x: -x[1])
     out, names = [], set()
-    for r, n in good:
+    for r, _ in good:
         name = tidy(r["company_name"])
         if name and name.lower() not in names and len(out) < KEEP:
             names.add(name.lower())

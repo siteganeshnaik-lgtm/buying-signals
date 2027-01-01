@@ -1,21 +1,12 @@
 // WhatsApp messages in and out, through the official API: either straight from Meta or through a provider that resells it.
 // Nothing here works until the admin types the details in Settings. Messages are never given to the AI helper.
+import { hex, random, same, text } from "./util.js";
+
 const GRAPH = "https://graph.facebook.com/v26.0/",
   HOUR = 3600e3,
   DAY = 24 * HOUR,
   WINDOW = DAY;
 const RANK = { sending: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
-const text = (v, max = 200) =>
-  String(v ?? "")
-    .trim()
-    .slice(0, max);
-const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-const random = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
-const same = (a, b) => {
-  let d = a.length ^ b.length;
-  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));
-  return d === 0;
-};
 /** One form for every number. WhatsApp can also give an id such as IN.123 instead of a number, and that stays as it is. */
 export const number = (v) => {
   const s = text(v, 160);

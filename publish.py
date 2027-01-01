@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connect this repository to the app's server on Cloudflare (worker/index.js).
+"""Connect this repository to the app's server on Cloudflare (worker/store/ingest.js).
 
 python3 publish.py secrets   writes build/secrets.json, which wrangler uploads with the server
 python3 publish.py send      sends build/payload.json, made by signals.py, to the server

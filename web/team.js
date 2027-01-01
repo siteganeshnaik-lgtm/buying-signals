@@ -385,7 +385,6 @@ function personForm(event, again) {
       next: iso(add(start, 1)),
       done: false,
     });
-    drafts[event] = {};
     for (const k in d) delete d[k];
     for (const x of Object.values(inputs)) x.value = "";
     again();

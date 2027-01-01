@@ -6,3 +6,6 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "B", "UP", "RUF100"]
 ignore = ["E501", "E731", "E741", "B905"]  # long strings, short lambdas and one-letter names are used on purpose
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]  # the tests add the repository to the path before they import from it

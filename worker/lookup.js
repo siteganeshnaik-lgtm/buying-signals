@@ -1,15 +1,10 @@
-// Finds a company's own website and reads its public contacts. Only that website is read, and its robots.txt is followed. Runs by itself in the app (findOne in index.js).
+// Finds a company's own website and reads its public contacts. Only that website is read, and its robots.txt is followed. Runs by itself in the app (findOne in store/finder.js).
 import { allowed, base, pageTitle, readContacts, readPeople, usefulLinks } from "./insight.js";
+import { words } from "./util.js";
 
 /** Raise this when looking gets better: companies without an email or phone are then looked up again by themselves. */
 export const LOOKUP = 3;
 const MOST = 36; // pages asked for one company; the server may make 50 requests at a time
-const words = (name) =>
-  String(name || "")
-    .toLowerCase()
-    .replace(/\b(limited|ltd|pvt|private|inc|group|india)\b|[^\p{L}\p{N}_\s]/gu, "")
-    .split(/\s+/)
-    .filter(Boolean);
 const flat = (s) =>
   String(s || "")
     .toLowerCase()

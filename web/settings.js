@@ -266,7 +266,7 @@ function staffPart(s) {
     s.staff.map((p) => {
       const edit = el("details", "", ""),
         [box, chosen] = rightsForm(s.every, p.rights, (r) => !s.limited || can(r)),
-        [tBox, t] = field(
+        [tBox] = field(
           "User type",
           "select",
           p.type,
@@ -1380,4 +1380,3 @@ function drawPanel() {
 addEventListener("hashchange", () => {
   once = null;
 });
-resume();
