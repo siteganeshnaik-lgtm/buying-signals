@@ -9,6 +9,7 @@ const SECTIONS = {
     "AI helper",
     "Do not contact",
     "Where contacts come from",
+    "Lead sources",
   ],
   Connections: [
     "Daily report on Telegram",
@@ -224,6 +225,104 @@ const sure = (question, go) => () => {
   if (confirm(question)) go();
 };
 
+const SITES = [
+  [
+    "Company master data, data.gov.in",
+    "https://www.data.gov.in/resource/registrars-companies-roc-wise-company-master-data",
+    "Every company with its registration date. Download the file of a state. Good once or twice a year.",
+  ],
+  [
+    "New companies and LLPs, MCA",
+    "https://www.mca.gov.in/content/mca/global/en/data-and-reports/company-statistics/indian-foreign-companies-llps.html",
+    "The companies registered in each month. Good once a month.",
+  ],
+  [
+    "Announcements, NSE",
+    "https://www.nseindia.com/companies-listing/corporate-filings-announcements",
+    "What listed companies tell the exchange. Choose the last week and press Download.",
+  ],
+  [
+    "Announcements, BSE",
+    "https://www.bseindia.com/corporates/ann.html",
+    "The same for BSE. Use it only for companies that are not on NSE.",
+  ],
+];
+/** What the app reads by itself, what the last update got from it, and what a person can bring in. */
+function sourcesPart(s) {
+  const auto = Object.entries(s.sources || {}).map(([name, n]) => [
+      name,
+      [
+        n.read || !n.failed
+          ? `${n.read.toLocaleString("en-IN")} new headlines read in the last update, ${n.used} with a reason to call.`
+          : "Could not be read in the last update. The app tries again in the next one.",
+      ],
+      [],
+    ]),
+    form = el("form", "", ""),
+    [aBox, a] = field("Google Alerts, one address on each line", "textarea", (s.alerts || []).join("\n"), () => {}),
+    steps = el("ol", "soft", ""),
+    first = el("li", "", ""),
+    bar = el("div", "acts", ""),
+    r = s.register || {},
+    sites = listOf(
+      SITES.map(([name, url, text]) => [name, [text], [link("Open the site", url)]]),
+      "",
+    );
+  first.append(
+    "Open ",
+    link("Google Alerts", "https://www.google.com/alerts"),
+    ' and type what to watch, for example "new office" Chennai.',
+  );
+  steps.append(
+    first,
+    el("li", "", "Press Show options. At Deliver to, choose RSS feed, then Create alert."),
+    el("li", "", "Right-click the small orange feed sign beside the alert, copy the link, and paste it here."),
+  );
+  a.rows = 4;
+  form.append(aBox, el("button", "main", "Save the alerts"));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    act(
+      "/alerts",
+      { alerts: a.value.split(/\s+/).filter(Boolean) },
+      "Saved. The next update reads them, within about an hour.",
+    );
+  };
+  if (r.companies)
+    bar.append(
+      button(
+        "Remove the register",
+        sure("Remove the company register? Leads already added stay.", () => act("/register/clear", {}, "Removed.")),
+      ),
+    );
+  return [
+    el(
+      "p",
+      "soft",
+      "The app reads Google News, companies' own job boards and the sources below by itself, about once an hour. Google offers its news feeds for personal use, so the app reads headlines only, and the other sources keep it going if Google ever stops them.",
+    ),
+    el("h3", "", "By itself"),
+    listOf(auto, "The next update shows here what each source gave."),
+    el("h3", "", "Google Alerts"),
+    steps,
+    form,
+    el("h3", "", "Files you bring in"),
+    el(
+      "p",
+      "soft",
+      "These sites do not allow a program to collect their data, or give it only as files. Download the file yourself, then open Leads, Add a company, Import a list, and choose it. The app finds the anniversaries, the new companies and the news by itself.",
+    ),
+    sites,
+    el(
+      "p",
+      "soft",
+      r.companies
+        ? `${many(r.companies, "company", "companies")} kept from registers, last brought in ${ago(r.at)}. Each day up to 15 with a round anniversary in the next 75 days, or newly registered, join your leads.`
+        : "No company register has been brought in yet.",
+    ),
+    bar,
+  ];
+}
 /** People with their own password. It is made here in the browser, and only a value worked out from it is sent. */
 function staffPart(s) {
   const types = s.types.map((t) => [t.id, t.name]),
@@ -1072,6 +1171,8 @@ function drawPanel() {
       "The app reads only the public pages of a company's own website, and only where that website allows it. It keeps the page and date for each contact and checks again after 90 days. It never opens LinkedIn, never guesses an email address and never sends a message by itself. Names, phone numbers and emails are not given to the AI. Start with a call or a personal email, and stop when someone asks.",
     ),
   );
+
+  part("Lead sources", ...sourcesPart(s));
 
   // GiftFlow
   const gfForm = el("form", "bar", ""),

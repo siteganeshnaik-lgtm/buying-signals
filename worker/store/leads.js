@@ -1,6 +1,6 @@
 // Companies: what a card shows, what the team typed about them, adding and importing.
 // These functions become part of the Store class in ../store.js, so "this" is the store.
-import { rate, estimate, base, important } from "../insight.js";
+import { rate, estimate, base, important, nextBirthday } from "../insight.js";
 import * as wa from "../whatsapp.js";
 import { sha, text, isoDay, words, sameWords, withOwn, BLOCKED, Refused } from "../util.js";
 
@@ -39,6 +39,7 @@ export const leads = {
       sheet = withOwn(JSON.parse(l.sheet || "{}"), own),
       f = more ? more.found.get(l.id) : this.all("SELECT data FROM found WHERE id = ?", l.id)[0]?.data;
     const found = f ? JSON.parse(f) : null,
+      birthday = nextBirthday(found?.founded?.year),
       rating = rate(r, {
         named: !!own.name || !!found?.people?.some((p) => important(p.role) < 2),
         contact: !!(
@@ -49,6 +50,7 @@ export const leads = {
           found?.phones?.length
         ),
         earlier,
+        birthday,
       }),
       staff = own.staff ? { count: own.staff, from: "your team" } : found?.staff || null;
     return {
@@ -63,6 +65,7 @@ export const leads = {
       priority: LETTER[rating.grade],
       offer: estimate(r, more ? more.kit : this.get("kit"), staff),
       staff,
+      birthday,
       id: l.id,
       status: l.status,
       follow: l.follow,

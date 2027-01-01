@@ -91,6 +91,22 @@ async function visit(browser, name, viewport) {
   await page.locator("#list select").first().selectOption("Contacted");
   await page.getByText("Saved. Follow up on").waitFor();
 
+  at = "a company register";
+  await page.evaluate("importForm()");
+  const day = new Date(Date.now() + 30 * 864e5).toISOString().slice(4, 10),
+    born = new Date().getFullYear() - 25 + (day < new Date().toISOString().slice(4, 10) ? 1 : 0) + day;
+  await page.setInputFiles("#addBox input[type=file]", {
+    name: "karnataka.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      `CIN,Company Name,Date of Registration,Status,State,Paidup Capital\nU1,Silver ${name} Mills,${born},Active,Karnataka,90000000\n`,
+    ),
+  });
+  await page.getByText("1 active company in South India").waitFor();
+  await page.getByRole("button", { name: "Import this list" }).click();
+  await page.getByText("1 added to Leads now").waitFor();
+  await fits();
+
   at = "a person met at an event";
   await page.click("#tabEvents");
   const event = () => page.locator("#evList .ev").first();
@@ -119,6 +135,10 @@ async function visit(browser, name, viewport) {
   for (const tab of await page.locator("#setTabs button").all()) {
     at = "settings, " + (await tab.textContent());
     await tab.click();
+    if (process.env.SHOTS && at.endsWith("Selling"))
+      await page
+        .locator("#setOut section", { has: page.getByRole("heading", { name: "Lead sources" }) })
+        .screenshot({ path: `${process.env.SHOTS}/${name}.png` });
     await fits();
   }
   await context.close();

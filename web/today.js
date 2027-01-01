@@ -101,6 +101,9 @@ const staffLine = (r) =>
   r.staff?.count
     ? `${r.staff.count.toLocaleString("en-IN")} employees${r.staff.world ? " worldwide" : ""} (${r.staff.from}${r.staff.year ? ", " + r.staff.year : ""})`
     : "size not known";
+/** The year a company was founded, as its own website says, and a round birthday that is near. */
+const foundedLine = (r) =>
+  r.found?.founded ? `founded ${r.found.founded.year}` + (r.birthday ? `, turns ${r.birthday} soon` : "") : "";
 /** When somebody last checked the contact: the team, or the app on the company's website. */
 const checkedAt = (r) =>
   r.own?.checked?.at ||
@@ -192,6 +195,7 @@ const TIMING = {
   "Award win": "Contact this week, while the news is fresh",
   Funding: "Contact this month, before the team grows",
   "Big order win": "Contact this week, while the team is celebrating",
+  "New company": "Contact this month, while they set up",
   Milestone: "Contact now, before the celebration",
 };
 function advice(r) {

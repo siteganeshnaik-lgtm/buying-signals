@@ -410,6 +410,7 @@ def all_boards(cfg, found="boards.json"):
     return boards
 
 
+SOURCES = {}  # what each feed gave in this update, shown in the app under Settings, Lead sources
 ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, ET.ParseError)
 
 
@@ -466,6 +467,12 @@ def collect(cfg, now, fetch=get, pause=1, boards=True):
 
         more, worked, failed = jobsites.find(cfg, now, fetch, pause)
         rows, ok, errors = rows + more, ok + worked, errors + failed
+        import feeds
+        import founded
+
+        more, worked, failed, given = feeds.find(cfg, now)
+        rows, ok, errors = rows + more + founded.rows(cfg, now), ok + worked, errors + failed
+        SOURCES.update(given)
     alias = {k.lower(): v for k, v in cfg.get("alias", {}).items()}
     for r in rows:
         r["company"] = alias.get(r["company"].lower(), r["company"])
@@ -697,6 +704,7 @@ def main():
         "updated": now.isoformat(),
         "hot": cfg["score"]["hot"],
         "failed": len(errors),
+        "sources": SOURCES,
         "rows": rows,
         "events": load_events(now=now),
     }

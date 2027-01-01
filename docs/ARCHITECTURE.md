@@ -16,6 +16,9 @@ There is one server object, `Store`, a Cloudflare Durable Object with its own SQ
 | --------------------------------------------- | -------------------------------------------------------------------------- |
 | What is searched, places, types of company    | `config.toml`                                                              |
 | How news becomes a company with signals       | `signals.py`, `jobsites.py` (job sites), `event_news.py` (new events)      |
+| Feeds, GDELT, Google Alerts                   | `feeds.py`, and `[[feed]]` and `[gdelt]` in `config.toml`                  |
+| Anniversaries of known companies              | `founded.py`, which makes `founded.json`                                   |
+| Registers and stock exchange files            | `web/files.js` (reading them), `worker/store/register.js` (keeping them)   |
 | The score, its reasons, what to pitch         | `worker/insight.js`                                                        |
 | The list of calls, tables, and who sees what  | `worker/store.js`                                                          |
 | What a call does                              | `worker/store/`, one file per subject; its first line says what is in it   |
@@ -45,6 +48,7 @@ To refuse something, throw `new Refused(status, "What to do instead.")`. The pag
 | ------------------------- | ------------------------------------------------------------------------------------------- |
 | `leads`                   | One row per company. `data` comes from the news and is replaced every hour.                 |
 | `own`                     | What the team typed about a company: contact, owner, value, notes. Updates never change it. |
+| `register`                | Companies from uploaded registers, 500 to a row, for their next anniversary                 |
 | `found`                   | Public contacts from the company's website                                                  |
 | `history`, `steps`, `hot` | Earlier signals, each change of stage, and when a lead became Hot                           |
 | `team`                    | Notes on events, people met and the team list                                               |

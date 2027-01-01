@@ -1815,3 +1815,102 @@ test("a local copy does not look up companies by itself", async () => {
   await ingest([lead("Acme")]);
   assert.equal(store.get("findAt"), null);
 });
+
+test("a company register brings anniversaries and new companies, a few each day, and they leave when the day has passed", async () => {
+  await ingest([lead("Known Motors")]);
+  const cookie = await signIn(),
+    a = await admin(cookie);
+  const send = (rows, kind = "register") => call("/register", { kind, rows, by: "Asha" }, { cookie });
+  const rows = [
+    { name: "Silver Mills Limited", born: "2002-02-10", city: "Coimbatore", capital: 9e7 },
+    { name: "Known Motors Private Limited", born: "2002-02-10", city: "Chennai", capital: 9e7 },
+    { name: "Uneven Limited", born: "2003-02-10", city: "Chennai", capital: 9e7 },
+    { name: "Young Tech Private Limited", born: "2026-12-01", city: "Bengaluru", capital: 1e6 },
+    { name: "Later Limited", born: "2002-06-10", city: "Kochi", capital: 9e7 },
+    { name: "Broken", born: "soon" },
+  ];
+  assert.deepEqual((await send(rows)).body, { ok: true, kept: 5, added: 2 });
+  const shown = async () =>
+    (await call("/data", null, { cookie })).body.rows.filter((r) => r.source === "Company register");
+  const [mill, young] = (await shown()).sort((x, y) => x.company.localeCompare(y.company));
+  assert.equal(mill.title, "Silver Mills Limited turns 25 on 10 February 2027");
+  assert.deepEqual(
+    [mill.signals, mill.grade, mill.offer.occasion],
+    [["Milestone"], "Warm", "Anniversary or milestone"],
+  );
+  assert.deepEqual(young.signals, ["New company"]);
+  // The same file again adds nothing twice.
+  assert.equal((await send(rows)).body.added, 0);
+  assert.equal((await a("")).body.register.companies, 5);
+  // Later the next anniversary comes by itself, and the one that has passed goes.
+  clock = Date.parse("2027-04-20T06:00:00Z");
+  await ingest([lead("Known Motors", { date: "2027-04-19T00:00:00Z" })]);
+  const c2 = await signIn();
+  const now = (await call("/data", null, { cookie: c2 })).body.rows.filter(
+    (r) => r.source === "Company register" && r.live !== 0,
+  );
+  assert.ok(now.some((r) => r.title === "Later Limited turns 25 on 10 June 2027"));
+  assert.ok(!now.some((r) => r.company.startsWith("Silver")));
+});
+
+test("a large register adds at most a few leads a day", async () => {
+  await ingest([lead("Acme")]);
+  const cookie = await signIn(),
+    rows = Array.from({ length: 60 }, (_, i) => ({
+      name: `Firm${i} Mills`,
+      born: "2002-02-10",
+      city: "Salem",
+      capital: i,
+    }));
+  assert.equal((await call("/register", { kind: "register", rows }, { cookie })).body.added, 15);
+  const count = () => store.all("SELECT count(*) n FROM leads")[0].n;
+  clock += 36e5;
+  await ingest([lead("Acme")]);
+  assert.equal(count(), 16);
+  clock += 864e5;
+  await ingest([lead("Acme")]);
+  assert.equal(count(), 31);
+});
+
+test("stock exchange news makes a lead, or joins the history of one that is there", async () => {
+  await ingest([lead("Acme Limited")]);
+  const cookie = await signIn(),
+    row = (company) => ({
+      company,
+      signal: "New factory",
+      title: "New plant at Hosur",
+      places: ["Hosur"],
+      date: "2026-12-24",
+    });
+  const send = () => call("/register", { kind: "exchange", rows: [row("Acme"), row("Beta Steel")] }, { cookie });
+  assert.deepEqual((await send()).body, { ok: true, added: 1, existed: 1 });
+  assert.deepEqual((await send()).body, { ok: true, added: 0, existed: 2 });
+});
+
+test("only the hourly update may ask for the Google Alerts, and only real ones are kept", async () => {
+  const a = await admin(await signIn()),
+    good = "https://www.google.com/alerts/feeds/123/456";
+  assert.equal((await a("/alerts", { alerts: ["https://evil.example/alerts/feeds/1/2"] })).status, 400);
+  assert.deepEqual((await a("/alerts", { alerts: [good, good] })).body.alerts, [good]);
+  const ask = (key) => call("/alerts", null, { headers: { Authorization: "Bearer " + key } });
+  assert.equal((await ask("x")).status, 401);
+  assert.deepEqual((await ask(TEAM)).body, { alerts: [good] });
+});
+
+test("the founding year is read from a website only when it is clear", async () => {
+  const { readFounded, nextBirthday } = await import("../worker/insight.js"),
+    year = (text, html = "") => readFounded(html, text, "https://a.example", clock)?.year;
+  assert.equal(year("Acme was founded in 1998 in Salem."), 1998);
+  assert.equal(year("Established: 12 March 1987"), 1987);
+  assert.equal(year("x", '{"foundingDate":"2001-04-01"}'), 2001);
+  assert.equal(year("Since 1975\nTrusted"), 1975);
+  for (const t of [
+    "A customer since 2015",
+    "founded in 1998. Our school was established in 2004",
+    "founded in 2999",
+    "",
+  ])
+    assert.equal(year(t), undefined, t);
+  assert.equal(nextBirthday(2002, clock), 25);
+  assert.equal(nextBirthday(2003, clock), 0);
+});

@@ -72,6 +72,9 @@ Settings creates keys and connections, and shows examples.
 - **Do not contact:** deletes a person, a company or a web domain and keeps them out. For people only a fingerprint (SHA-256) is stored.
 - **Daily report:** optional, at an hour the admin chooses, to a Telegram bot or, through a Resend key, to an email address, both connected in Settings, with a warning when no update has arrived for 6 hours.
 - **Places** (`places.py`, once a month): schools, colleges, hospitals and offices that publish a phone, website or email. Data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the Open Database Licence, which also covers `web/places.json`.
+- **More news** (`feeds.py`): feeds that publishers offer for feed readers, and GDELT's free files with the news of the world, filtered for the region. What they gave is kept for three weeks in the workflow's cache. Google Alerts are typed in Settings, stay on the server and never enter the cache or the log.
+- **Anniversaries** (`founded.py`, once a month): founding dates from Wikidata (CC0) in `founded.json`. The contact finder also reads the founding year from a company's own website.
+- **Files** (`web/files.js`): company registers and stock exchange announcements that a person downloaded. The browser reads them, the server keeps the 6,000 largest companies and adds at most 15 leads a day from them.
 - **AI helper:** writes messages and answers questions with Cloudflare's own AI models on the free daily allowance. It gets company facts, never phone numbers, emails or notes. The description of the business is typed in Settings and is not in this repository.
 
 - **Free AI:** GPT-OSS 120B first (Gemma 4 for Indian languages), both on Cloudflare's free daily allowance. The admin can add a Groq or DeepSeek key in Settings. The AI also sorts companies of unknown type, once each.

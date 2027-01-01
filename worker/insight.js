@@ -20,6 +20,7 @@ const BASE = {
   "Product launch": 25,
   "Big order win": 25,
   Milestone: 25,
+  "New company": 20,
   "Award win": 15,
   "Added by the team": 50,
 };
@@ -50,7 +51,7 @@ export function counts(r) {
 }
 
 /** One score from 0 to 100, its grade, and the points that make it up. */
-export function rate(r, { named = false, contact = false, earlier = false, now = Date.now() } = {}) {
+export function rate(r, { named = false, contact = false, earlier = false, birthday = 0, now = Date.now() } = {}) {
   const c = counts(r),
     signals = r.signals || [],
     days = r.date ? (now - Date.parse(r.date)) / DAY : 999,
@@ -92,6 +93,8 @@ export function rate(r, { named = false, contact = false, earlier = false, now =
   );
   add(signals.length > 1 || earlier ? 10 : 0, "more than one kind of news");
   add(r.early ? 10 : 0, "not open yet, so there is time");
+  add(r.due && signals.includes("Milestone") && Date.parse(r.due) >= now - DAY ? 10 : 0, "the day is still ahead");
+  add(birthday && !signals.includes("Milestone") ? 10 : 0, `turns ${birthday} soon`);
   add(named ? 10 : contact ? 5 : 0, named ? "a named HR or admin contact is known" : "a phone, email or name is known");
   if (score > 100) {
     score = 100;
@@ -122,6 +125,7 @@ const GIFT = {
   Merger: "One kit for the joined teams",
   "Award win": "Mementos for the team",
   Milestone: "Mementos for the team",
+  "New company": "Welcome kits for the first team",
   "Big order win": "Gifts for the project team",
   Funding: "Welcome kits as the team grows",
 };
@@ -137,6 +141,7 @@ const OCCASION = {
   "Hiring 100+": ONBOARD,
   "New HR leader": ONBOARD,
   Funding: ONBOARD,
+  "New company": ONBOARD,
   "New office": OPENING,
   "New factory": OPENING,
   "New hospital": OPENING,
@@ -172,6 +177,7 @@ const WHY = {
   Merger: "Two teams become one, and a shared gift helps to mark it.",
   "Award win": "The people who won it deserve something to keep.",
   "Big order win": "A new project team is being formed and celebrated.",
+  "New company": "A company that has just been registered is hiring its first team and has no gifting supplier yet.",
   Milestone: "Anniversaries are planned weeks ahead, with a gift for every employee.",
   "Added by the team": "Your own contact, so the first call is warm.",
 };
@@ -337,6 +343,32 @@ export function readStaff(text, url) {
     if (count >= 10 && count <= 2e6) return { count, from: "their website", url };
   }
   return null;
+}
+/** The ages that companies celebrate. founded.py has the same rule. */
+export const roundAge = (n) => [10, 15, 20, 25, 30, 40, 50, 60, 75].includes(n) || (n >= 100 && n % 25 === 0);
+/** The round age a company reaches this year, or next year when this one is nearly over. 0 when there is none. */
+export function nextBirthday(year, now = Date.now()) {
+  const d = new Date(now),
+    ages = [d.getUTCFullYear() - year, ...(d.getUTCMonth() >= 9 ? [d.getUTCFullYear() + 1 - year] : [])];
+  return (year && ages.find(roundAge)) || 0;
+}
+/** The year a company says it was founded. "Since 1998" counts only where nothing clearer is written. */
+export function readFounded(html, text, url, now = Date.now()) {
+  const last = new Date(now).getUTCFullYear(),
+    first = (list) => {
+      const years = list.map((m) => Number(m[1])).filter((y) => y >= 1800 && y <= last);
+      // Two different years on one page: nobody can tell which one is theirs.
+      return new Set(years).size === 1 ? years[0] : 0;
+    };
+  const year =
+    first([...html.matchAll(/"foundingDate"\s*:\s*"(\d{4})/g)]) ||
+    first([
+      ...text.matchAll(
+        /\b(?:founded|established|incorporated|estd\.?|was started|inception)(?: back)?(?: in| on)?(?: the year)?[\s:]*(?:\d{1,2}(?:st|nd|rd|th)? )?(?:(?:january|february|march|april|may|june|july|august|september|october|november|december),? )?(\d{4})\b/gi,
+      ),
+    ]) ||
+    first([...text.matchAll(/(?:^|\n)\s*since (\d{4})\b/gi)]);
+  return year ? { year, url } : null;
 }
 /** Does robots.txt let everyone read this path? The longest rule that fits decides. */
 export function allowed(robots, path) {

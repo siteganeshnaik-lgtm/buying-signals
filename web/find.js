@@ -267,12 +267,14 @@ const COLUMNS = {
   note: "note|notes|remarks|comments",
   owner: "owner|sales person",
 };
+const separator = (text) => {
+  const first = text.slice(0, 1e4).split("\n")[0];
+  return [",", ";", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0];
+};
 /** Read CSV text, with quotes and either commas, semicolons or tabs. */
-function readCsv(text) {
+function readCsv(text, cut = separator(text)) {
   text = text.replace(/^\ufeff/, "");
-  const first = text.split("\n")[0],
-    cut = [",", ";", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0],
-    rows = [[""]];
+  const rows = [[""]];
   let quoted = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i],
@@ -292,13 +294,14 @@ function readCsv(text) {
 }
 function importForm() {
   const card = el("form", "card", ""),
-    [fileBox, file] = field("Spreadsheet file (CSV)", "input", "", () => {}),
+    [fileBox, file] = field("Spreadsheet file (CSV or Excel)", "input", "", () => {}),
     said = el("p", "", ""),
     go = el("button", "main", "Import this list"),
     acts = el("div", "acts", "");
-  let ready = [];
+  let ready = [],
+    official = null;
   file.type = "file";
-  file.accept = ".csv,text/csv";
+  file.accept = ".csv,.xlsx,text/csv";
   go.disabled = true;
   said.setAttribute("role", "status");
   acts.append(
@@ -312,6 +315,11 @@ function importForm() {
       "soft",
       "In Excel choose Save as, CSV. In Google Sheets choose File, Download, CSV. The first row must hold headings. Only Company is needed. Contact name, Job title, Phone, Email, Website, City, Employees, Order value, Notes, Source and Owner are read too. Nothing already in the app is replaced.",
     ),
+    el(
+      "p",
+      "soft",
+      "A company register from data.gov.in or MCA, or a list of announcements from NSE or BSE, can be chosen here as it was downloaded, also as Excel (.xlsx) and of any size. The app keeps only companies in South India that have a reason to call.",
+    ),
     fileBox,
     said,
     acts,
@@ -321,8 +329,39 @@ function importForm() {
     go.disabled = true;
     const f = file.files[0];
     if (!f) return;
-    if (/\.xlsx?$/i.test(f.name)) {
-      said.textContent = "That is an Excel file. Save it as CSV first, then choose it here.";
+    official = null;
+    if (/\.xls$/i.test(f.name)) {
+      said.textContent = "That is an old kind of Excel file. Save it as .xlsx or CSV first, then choose it here.";
+      return;
+    }
+    if (/\.zip$/i.test(f.name)) {
+      said.textContent = "Open the ZIP file first, then choose the file inside it.";
+      return;
+    }
+    said.textContent = "Reading the file…";
+    try {
+      official = await readOfficial(f, (n) => {
+        said.textContent = `Reading the file… ${n.toLocaleString("en-IN")} rows`;
+      });
+    } catch {
+      said.textContent = "That file could not be read. Download it again, or save it as CSV.";
+      return;
+    }
+    if (file.files[0] !== f) return; // another file was chosen meanwhile
+    if (official) {
+      const n = official.rows.length,
+        read = official.read.toLocaleString("en-IN");
+      said.textContent = !n
+        ? `${read} rows read. None of them is a company in South India with a reason to call.`
+        : official.kind === "register"
+          ? `A company register. ${read} rows read, ${many(n, "active company", "active companies")} in South India. The app keeps the new ones and the largest.`
+          : `Stock exchange announcements. ${read} rows read, ${n} with a reason to call.`;
+      go.disabled = !n;
+      return;
+    }
+    if (/\.xlsx$/i.test(f.name)) {
+      said.textContent =
+        "That Excel file is not a company register or a list of announcements. For your own list, save it as CSV first.";
       return;
     }
     if (f.size > 3e6) {
@@ -365,6 +404,20 @@ function importForm() {
   card.onsubmit = async (e) => {
     e.preventDefault();
     go.disabled = file.disabled = true;
+    if (official) {
+      said.textContent = "Importing…";
+      try {
+        const done = await sendOfficial(official);
+        await load();
+        $("addBox").replaceChildren();
+        draw();
+        tellAll(done);
+      } catch (x) {
+        said.textContent = x.status ? x.message : "The server could not be reached. Try again.";
+        go.disabled = file.disabled = false;
+      }
+      return;
+    }
     let added = 0,
       existed = 0,
       done = 0;

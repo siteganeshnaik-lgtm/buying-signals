@@ -1,5 +1,5 @@
 // Finds a company's own website and reads its public contacts. Only that website is read, and its robots.txt is followed. Runs by itself in the app (findOne in store/finder.js).
-import { allowed, base, pageTitle, readContacts, readPeople, usefulLinks } from "./insight.js";
+import { allowed, base, pageTitle, readContacts, readFounded, readPeople, usefulLinks } from "./insight.js";
 import { words } from "./util.js";
 
 /** Raise this when looking gets better: companies without an email or phone are then looked up again by themselves. */
@@ -134,7 +134,7 @@ async function website(r, given, read, { places, guess }) {
   }
   return null;
 }
-/** {site, host, emails, phones, people, staff, pages}, or {refused}, or null when no website was found. */
+/** {site, host, emails, phones, people, staff, founded, pages}, or {refused}, or null when no website was found. */
 export async function lookup(r, given, { staff: readStaff, ...from } = {}) {
   const read = reader(),
     home = await website(r, given, read, from);
@@ -149,13 +149,15 @@ export async function lookup(r, given, { staff: readStaff, ...from } = {}) {
     emails = new Map(),
     phones = new Map(),
     people = new Map();
-  let staff = null;
+  let staff = null,
+    founded = null;
   for (const p of pages) {
     const c = readContacts(p.html, p.url, host);
     staff ||= readStaff?.(c.text, p.url) || null;
+    founded ||= readFounded(p.html, c.text, p.url);
     for (const e of c.emails) if (!emails.has(e.value)) emails.set(e.value, e);
     for (const t of c.phones) if (!phones.has(t.value)) phones.set(t.value, t);
     for (const x of readPeople(c.text, p.url)) if (!people.has(x.name)) people.set(x.name, x);
   }
-  return { site: origin, host, emails, phones, people, staff, pages: pages.length };
+  return { site: origin, host, emails, phones, people, staff, founded, pages: pages.length };
 }

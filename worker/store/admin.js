@@ -6,6 +6,8 @@ import { EXTRA, askOther, sha, random, text, json, isoDay, Refused } from "../ut
 
 const LOGOUT = [0, 15, 30, 60, 240, 480, 1440, 10080, 43200]; // minutes without use; 0 is never
 
+const ALERT = /^https:\/\/www\.google\.[a-z.]{2,6}\/alerts\/feeds\/\d+\/\d+$/;
+
 const HOOK_EVENTS = ["lead.created", "lead.status_changed", "person.saved", "message.received", "message.sent"];
 
 export const admin = {
@@ -349,6 +351,22 @@ export const admin = {
         this.set("about", text(b.about, 2000));
         this.note("Business description for the AI helper changed", me);
         break;
+      case "POST /admin/alerts": {
+        const list = [...new Set((Array.isArray(b.alerts) ? b.alerts : []).map((u) => text(u, 300)).filter(Boolean))];
+        if (list.length > 20) throw new Refused(400, "Add at most 20 alerts.");
+        if (list.some((u) => !ALERT.test(u)))
+          throw new Refused(
+            400,
+            "That is not the address of a Google Alert. It starts with https://www.google.com/alerts/feeds/.",
+          );
+        this.set("alerts", list);
+        this.note(list.length ? `Google Alerts changed, ${list.length} connected` : "Google Alerts removed", me);
+        break;
+      }
+      case "POST /admin/register/clear":
+        this.sql.exec("DELETE FROM register");
+        this.note("The company register was removed", me);
+        break;
       case "POST /admin/giftflow": {
         if (!b.url) {
           this.sql.exec("DELETE FROM kv WHERE k = 'giftflow'");
@@ -548,6 +566,9 @@ export const admin = {
       templates: this.get("templates", {}),
       mail: this.get("mail") && { to: this.get("mail").to, hour: this.get("mail").hour },
       about: this.get("about", ""),
+      sources: this.get("sources", {}),
+      alerts: this.get("alerts", []),
+      register: this.registerSize(),
       goal: this.get("goal"),
       kit: this.get("kit"),
       report: this.get("report") && { to: this.get("report").to, hour: this.get("report").hour ?? 8 },

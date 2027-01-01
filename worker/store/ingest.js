@@ -172,6 +172,7 @@ export const ingest = {
       this.sql.exec("DELETE FROM sessions WHERE seen < ?", now - 180 * DAY);
       this.set("updated", sent.updated);
       this.set("failed", sent.failed || 0);
+      if (sent.sources) this.set("sources", sent.sources);
       if (sent.events) this.set("events", sent.events);
       if (sent.sheet?.post?.startsWith("https://script.google.com/macros/s/")) {
         // The first time the sheet can take contacts, it gets everything the team has typed so far.
@@ -194,6 +195,8 @@ export const ingest = {
       }
       this.set("sheetMissed", !sent.sheet);
     });
+    this.clearOld(now);
+    await this.release();
     // When each company became Hot, to see how fast the team reaches them. Those that were Hot before this was counted start at their first day.
     const known = new Set(this.all("SELECT id FROM hot").map((h) => h.id)),
       begun = this.get("hotFrom");
