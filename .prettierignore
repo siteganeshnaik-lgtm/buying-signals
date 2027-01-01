@@ -1,0 +1,9 @@
+# Data that programs write
+boards.json
+events.json
+web/places.json
+# Kept as they are: the page is laid out by hand, and config.toml is not a format Prettier knows
+web/index.html
+web/events.html
+build/
+site/

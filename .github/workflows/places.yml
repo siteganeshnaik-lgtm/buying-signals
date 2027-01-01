@@ -1,6 +1,6 @@
 name: Update the places list
 on:
-  schedule: [{ cron: "41 21 3 * *" }]   # once a month
+  schedule: [{ cron: "41 21 3 * *" }] # once a month
   workflow_dispatch:
   push: { branches: [main], paths: [places.py, .github/workflows/places.yml] }
 permissions: { contents: write }

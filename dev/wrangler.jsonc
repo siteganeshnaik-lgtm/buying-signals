@@ -1,0 +1,11 @@
+{
+  // For your own computer only. The live settings are in ../wrangler.jsonc.
+  // The AI binding is left out, because it always runs at Cloudflare and needs an account.
+  "name": "buying-signals-dev",
+  "main": "../worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "assets": { "directory": "../web", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+}

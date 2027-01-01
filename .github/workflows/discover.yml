@@ -1,6 +1,6 @@
 name: Find new companies
 on:
-  schedule: [{ cron: "23 20 1,15 * *" }]   # twice a month
+  schedule: [{ cron: "23 20 1,15 * *" }] # twice a month
   workflow_dispatch:
 permissions: { contents: write }
 concurrency: { group: discover }

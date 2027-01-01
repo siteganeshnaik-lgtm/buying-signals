@@ -1,0 +1,20 @@
+{
+  "name": "buying-signals",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "dev": "node dev/setup.mjs && wrangler dev --config dev/wrangler.jsonc --port 8787",
+    "seed": "node dev/seed.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "espree": "^11.2.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "wrangler": "^4.177.0"
+  }
+}

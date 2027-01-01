@@ -1,0 +1,8 @@
+# Settings for Ruff, which formats and checks the Python files. Nothing here is installed as a package.
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP", "RUF100"]
+ignore = ["E501", "E731", "E741", "B905"]  # long strings, short lambdas and one-letter names are used on purpose

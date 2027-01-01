@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """Connect this repository to the app's server on Cloudflare (worker/index.js).
 
-  python3 publish.py secrets   writes build/secrets.json, which wrangler uploads with the server
-  python3 publish.py send      sends build/payload.json, made by signals.py, to the server
+python3 publish.py secrets   writes build/secrets.json, which wrangler uploads with the server
+python3 publish.py send      sends build/payload.json, made by signals.py, to the server
 """
-import hashlib, json, os, secrets, sys, time, urllib.error, urllib.request
+
+import hashlib
+import json
+import os
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 APP = os.environ.get("APP_URL", "https://buying-signals.ninaigift.workers.dev")
@@ -18,7 +26,11 @@ def team_hash(password):
 
 
 def post(body, key):
-    req = urllib.request.Request(APP + "/api/ingest", body, {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "buying-signals/0.1"})
+    req = urllib.request.Request(
+        APP + "/api/ingest",
+        body,
+        {"Content-Type": "application/json", "Authorization": "Bearer " + key, "User-Agent": "buying-signals/0.1"},
+    )
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read())
 
@@ -46,9 +58,13 @@ def main():
     elif sys.argv[1:] == ["send"]:
         key = json.loads(SECRETS.read_text())["INGEST_KEY"]
         answer = send(PAYLOAD.read_bytes(), key)
-        print("App updated:", answer.get("skipped") or f"{answer.get('companies')} companies, {answer.get('added')} new")
+        print(
+            "App updated:", answer.get("skipped") or f"{answer.get('companies')} companies, {answer.get('added')} new"
+        )
         if "looked_up" in answer:
-            print(f"Websites: {answer['looked_up']} companies looked up, {answer['sites_read']} sites read, {answer['with_contact']} with an email or phone, {answer['with_person']} with a named person")
+            print(
+                f"Websites: {answer['looked_up']} companies looked up, {answer['sites_read']} sites read, {answer['with_contact']} with an email or phone, {answer['with_person']} with a named person"
+            )
         if os.environ.get("GITHUB_EVENT_NAME") != "schedule":
             try:
                 answer = post(b'{"check_ai": true}', key)

@@ -2,13 +2,17 @@
 
 Nothing extra is stored: every saved version of the file is already in git, so the log grows by itself.
 """
-import json, subprocess
+
+import json
+import subprocess
 
 WATCHED = [("start", "dates"), ("end", "dates"), ("venue", "venue"), ("city", "city")]
 
 
 def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", check=True, timeout=60).stdout
+    return subprocess.run(
+        ["git", *args], capture_output=True, text=True, encoding="utf-8", check=True, timeout=60
+    ).stdout
 
 
 def dates(e):
@@ -22,15 +26,24 @@ def compare(old, new, on):
     out, before = [], {e["name"]: e for e in old}
     fresh = [e["name"] for e in new if e["name"] not in before]
     if fresh:
-        out.append({"on": on, "name": f"{len(fresh)} new event{'s' if len(fresh) > 1 else ''}",
-                    "what": ", ".join(fresh[:5]) + (f" and {len(fresh) - 5} more" if len(fresh) > 5 else "")})
+        out.append(
+            {
+                "on": on,
+                "name": f"{len(fresh)} new event{'s' if len(fresh) > 1 else ''}",
+                "what": ", ".join(fresh[:5]) + (f" and {len(fresh) - 5} more" if len(fresh) > 5 else ""),
+            }
+        )
     for e in new:
         was = before.pop(e["name"], None)
         if not was:
             continue
         parts = []
         for label in dict.fromkeys(l for k, l in WATCHED if was.get(k) != e.get(k)):
-            a, b = (dates(was), dates(e)) if label == "dates" else (was.get(label) or "not known", e.get(label) or "not known")
+            a, b = (
+                (dates(was), dates(e))
+                if label == "dates"
+                else (was.get(label) or "not known", e.get(label) or "not known")
+            )
             parts.append(f"{label} changed, was {a}, now {b}")
         if e.get("official") and not was.get("official"):
             parts.append("date now checked with the organiser")

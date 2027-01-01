@@ -5,9 +5,15 @@ Starts from the open "StoreSignal ATS job boards directory" (CC BY 4.0),
 https://github.com/storesignalhq/ats-job-boards, and keeps the boards with enough new openings in the
 places listed in config.toml. It makes a few thousand requests, so run it about twice a month, not hourly.
 """
-import csv, io, json, re, sys, time, tomllib
+
+import csv
+import io
+import json
+import re
+import sys
+import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import signals
@@ -20,14 +26,21 @@ KEEP, MIN_OPENINGS = 120, 3
 def tidy(name):
     """'Careers at Tide' -> 'Tide'; 'Rubrik Job Board' -> 'Rubrik'; 'Arcesium LLC' -> 'Arcesium'."""
     name = re.sub(r"(?i)^careers at |( careers| job board| internal|_global)$", "", name.strip())
-    return re.sub(r"(?i)[, ]+(software private limited|private limited|pvt\.? ltd\.?|limited|ltd\.?|llc|inc\.?|corp\.?)$", "", name).strip()
+    return re.sub(
+        r"(?i)[, ]+(software private limited|private limited|pvt\.? ltd\.?|limited|ltd\.?|llc|inc\.?|corp\.?)$",
+        "",
+        name,
+    ).strip()
 
 
 def openings(row, places, now):
     read = signals.BOARDS[row["ats"]][0]
     try:
-        found = [t for t, place, when in read(row["slug"])
-                 if 0 <= (now - when).days < 30 and any(signals.has(p, place) for p in places)]
+        found = [
+            t
+            for t, place, when in read(row["slug"])
+            if 0 <= (now - when).days < 30 and any(signals.has(p, place) for p in places)
+        ]
         return row, len(found)
     except signals.ERRORS:
         return row, None
@@ -35,9 +48,12 @@ def openings(row, places, now):
 
 def main():
     cfg = tomllib.loads(Path("config.toml").read_text(encoding="utf-8"))
-    rows = [r for r in csv.DictReader(io.StringIO(signals.get(DIRECTORY).decode("utf-8")))
-            if int(r["open_jobs"] or 0) >= SMALLEST.get(r["ats"], 10**9)]
-    now, places, results = datetime.now(timezone.utc), cfg["market"]["inside"], []
+    rows = [
+        r
+        for r in csv.DictReader(io.StringIO(signals.get(DIRECTORY).decode("utf-8")))
+        if int(r["open_jobs"] or 0) >= SMALLEST.get(r["ats"], 10**9)
+    ]
+    now, places, results = datetime.now(UTC), cfg["market"]["inside"], []
     # One small pool per service, so no single service gets many requests at once.
     pools = {ats: ThreadPoolExecutor(4) for ats in SMALLEST}
     jobs = [pools[r["ats"]].submit(openings, r, places, now) for r in rows]
