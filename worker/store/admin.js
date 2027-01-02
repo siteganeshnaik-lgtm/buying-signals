@@ -382,7 +382,6 @@ export const admin = {
             400,
             'Paste the whole address from GiftFlow: Settings, Connections, under "Website, JustDial and Sulekha".',
           );
-        u.pathname = u.pathname.replace(/\/website\/?$/, "/buying-signals"); // GiftFlow reads the last word as the lead's source
         this.set("giftflow", u.href);
         this.note("GiftFlow connected", me);
         break;

@@ -154,7 +154,7 @@ function giftflow(kind, key, start) {
       at = {},
       said = el("p", "wide", "");
     for (const [k, label, type] of [
-      ["name", "Contact name", "text"],
+      ["name", "Contact name, if known", "text"],
       ["phone", "Phone", "tel"],
       ["company", "Company", "text"],
       ["city", "City", "text"],
@@ -163,7 +163,7 @@ function giftflow(kind, key, start) {
     ]) {
       const [f, x] = field(label, "input", start[k], () => {});
       x.type = type;
-      x.required = k === "name" || k === "phone";
+      x.required = k === "phone" || (k === "company" && kind === "lead");
       x.maxLength = k === "note" ? 1000 : 200;
       at[k] = x;
       if (k === "note") f.classList.add("wide");

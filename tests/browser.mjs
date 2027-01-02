@@ -104,7 +104,7 @@ async function visit(browser, name, viewport) {
     if (!(await lead.getByRole("button", { name: press }).isVisible()))
       await lead.getByRole("button", { name: "More" }).first().click();
     await lead.getByRole("button", { name: press }).click();
-    await lead.getByLabel("Contact name").fill("Ravi");
+    await lead.getByLabel("Contact name, if known").fill("Ravi");
     await lead.getByLabel("Phone").last().fill("9876543210");
     await lead
       .getByRole("button", { name: press === "Add to CRM" ? "Add to GiftFlow as a new lead" : "Send again" })

@@ -18,7 +18,8 @@ export const giftflow = {
     if (before && !again) throw new Refused(409, "This was already sent to GiftFlow.");
     const digits = text(b.phone).replace(/\D/g, "").replace(/^0+/, ""),
       phone = digits.length === 10 ? "91" + digits : digits,
-      name = text(b.name) || text(b.company);
+      // A lead called "nil" cannot be found again in GiftFlow, so the company's name stands in for an unknown person.
+      name = text(b.name).replace(/^(nil|null|none|n\/?a|not known|unknown|[\s.?-]+)$/i, "") || text(b.company);
     if (phone.length < 11 || phone.length > 15) throw new Refused(400, "GiftFlow needs a full phone number.");
     if (!name) throw new Refused(400, "GiftFlow needs a name.");
     if (await this.isBlocked({ name, company: b.company, email: b.email, phone })) throw new Refused(409, BLOCKED);
@@ -34,9 +35,12 @@ export const giftflow = {
       message: note,
       source: "Buying signals",
     };
+    // The address ends in "?src=website". GiftFlow shows that word as the lead's source.
+    const to = new URL(url);
+    to.searchParams.set("src", "Buying signals");
     let r;
     try {
-      r = await fetch(url, {
+      r = await fetch(to.href, {
         method: "POST",
         signal: AbortSignal.timeout(20e3),
         headers: { "Content-Type": "application/json" },
@@ -60,7 +64,7 @@ export const giftflow = {
       );
     this.sql.exec("INSERT OR REPLACE INTO handed VALUES(?, ?, ?)", kind, text(id, 300), Date.now());
     // An answer without an error is no proof that GiftFlow made a lead, so the person sees its words, without the secret in the address.
-    const secrets = new URL(url).pathname.split("/").filter((x) => x.length > 11 && x !== "buying-signals");
+    const secrets = to.pathname.split("/").filter((x) => x.length > 11);
     return {
       ok: true,
       at: Date.now(),

@@ -292,7 +292,7 @@ test("a company goes to GiftFlow once, with a phone number, and problems are sho
   assert.equal((await send()).status, 409);
   assert.equal((await call("/data", null, { cookie })).body.giftflow, null);
   assert.equal((await a("/giftflow", { url: "http://x.example/a" })).status, 400);
-  const { body } = await a("/giftflow", { url: "https://crm.example/in/leads/SECRET/website" });
+  const { body } = await a("/giftflow", { url: "https://crm.example/hook/lead/SECRET?src=website" });
   assert.equal(body.giftflow, "crm.example");
   assert.equal(JSON.stringify(body).includes("SECRET"), false);
   assert.equal((await send({ phone: "123" })).status, 400);
@@ -306,13 +306,14 @@ test("a company goes to GiftFlow once, with a phone number, and problems are sho
   const first = await send();
   assert.equal(first.status, 200);
   assert.equal(first.body.said, '{"ok":true,"lead":7}');
-  assert.equal(calls[0].url, "https://crm.example/in/leads/SECRET/buying-signals");
+  assert.equal(calls[0].url, "https://crm.example/hook/lead/SECRET?src=Buying+signals");
   assert.equal(calls[0].body.phone, "919876543210");
   assert.equal(calls[0].body.name, "Ravi");
   assert.equal((await send()).status, 409);
   assert.equal(calls.length, 1);
-  assert.equal((await send({ again: true })).status, 200);
+  assert.equal((await send({ again: true, name: "nil" })).status, 200);
   assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.name, "Acme");
   assert.ok((await call("/data", null, { cookie })).body.giftflow["lead|" + id]);
 });
 
