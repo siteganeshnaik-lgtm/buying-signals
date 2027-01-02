@@ -140,11 +140,16 @@ function giftflow(kind, key, start) {
       );
     return box;
   }
-  if (sent) {
-    box.append(el("p", "soft tag", `In GiftFlow since ${short(new Date(sent))}.`));
-    return box;
-  }
-  const b = button("Add to CRM", () => {
+  // GiftFlow can accept a lead and still not show it, so this says "sent", and it can be sent again.
+  if (sent)
+    box.append(
+      el(
+        "p",
+        "soft tag",
+        `Sent to GiftFlow on ${short(new Date(sent))}. Not there? Search its phone number under “All leads” in GiftFlow, or send it again.`,
+      ),
+    );
+  const b = button(sent ? "Send to GiftFlow again" : "Add to CRM", () => {
     const form = el("form", "grid", ""),
       at = {},
       said = el("p", "wide", "");
@@ -164,7 +169,7 @@ function giftflow(kind, key, start) {
       if (k === "note") f.classList.add("wide");
       form.append(f);
     }
-    const go = el("button", "main", "Add to GiftFlow as a new lead");
+    const go = el("button", "main", sent ? "Send again" : "Add to GiftFlow as a new lead");
     said.setAttribute("role", "status");
     form.append(go, said);
     form.onsubmit = async (e) => {
@@ -175,10 +180,13 @@ function giftflow(kind, key, start) {
         const a = await api("/handover", {
           kind,
           id: key,
+          again: !!sent,
           ...Object.fromEntries(Object.entries(at).map(([k, x]) => [k, x.value])),
         });
         data.giftflow[kind + "|" + key] = a.at;
-        box.replaceChildren(el("p", "soft tag", "Sent to GiftFlow."));
+        box.replaceChildren(
+          el("p", "soft tag", "Sent to GiftFlow. " + (a.said ? "It answered: " + a.said : "It gave an empty answer.")),
+        );
       } catch (x) {
         said.textContent = x.status ? x.message : "The server could not be reached. Try again.";
         go.disabled = false;

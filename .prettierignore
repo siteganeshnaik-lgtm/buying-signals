@@ -8,3 +8,4 @@ web/events.html
 build/
 site/
 .wrangler/
+founded.json

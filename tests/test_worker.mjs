@@ -301,13 +301,18 @@ test("a company goes to GiftFlow once, with a phone number, and problems are sho
   assert.match((await send()).body.error, /Phone is missing/);
   answer = () => new Response("<html>", { status: 200 });
   assert.equal((await send()).status, 502);
-  answer = () => Response.json({ ok: true });
+  answer = () => Response.json({ ok: true, lead: 7 });
   calls = [];
-  assert.equal((await send()).status, 200);
+  const first = await send();
+  assert.equal(first.status, 200);
+  assert.equal(first.body.said, '{"ok":true,"lead":7}');
   assert.equal(calls[0].url, "https://crm.example/in/leads/SECRET/buying-signals");
   assert.equal(calls[0].body.phone, "919876543210");
   assert.equal(calls[0].body.name, "Ravi");
   assert.equal((await send()).status, 409);
+  assert.equal(calls.length, 1);
+  assert.equal((await send({ again: true })).status, 200);
+  assert.equal(calls.length, 2);
   assert.ok((await call("/data", null, { cookie })).body.giftflow["lead|" + id]);
 });
 

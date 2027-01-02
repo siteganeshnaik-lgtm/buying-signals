@@ -91,6 +91,32 @@ async function visit(browser, name, viewport) {
   await page.locator("#list select").first().selectOption("Contacted");
   await page.getByText("Saved. Follow up on").waitFor();
 
+  at = "sending a lead to GiftFlow, twice";
+  const handed = [];
+  await context.route("**/api/handover", (r) => {
+    handed.push(r.request().postDataJSON());
+    return r.fulfill({ json: { ok: true, at: Date.now(), said: "Lead 7 saved" } });
+  });
+  for (const press of ["Add to CRM", "Send to GiftFlow again"]) {
+    // A stand-in for a connected GiftFlow. Nothing leaves this computer.
+    await page.evaluate("data.giftflow ||= {}; draw()");
+    const lead = page.locator("#list > *").first();
+    if (!(await lead.getByRole("button", { name: press }).isVisible()))
+      await lead.getByRole("button", { name: "More" }).first().click();
+    await lead.getByRole("button", { name: press }).click();
+    await lead.getByLabel("Contact name").fill("Ravi");
+    await lead.getByLabel("Phone").last().fill("9876543210");
+    await lead
+      .getByRole("button", { name: press === "Add to CRM" ? "Add to GiftFlow as a new lead" : "Send again" })
+      .click();
+    await lead.getByText("It answered: Lead 7 saved").waitFor();
+    await fits();
+  }
+  assert.deepEqual(
+    handed.map((x) => x.again),
+    [false, true],
+  );
+
   at = "a company register";
   await page.evaluate("importForm()");
   const day = new Date(Date.now() + 30 * 864e5).toISOString().slice(4, 10),

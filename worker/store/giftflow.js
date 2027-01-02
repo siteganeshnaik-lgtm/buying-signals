@@ -3,7 +3,7 @@
 import { text, BLOCKED, Refused } from "../util.js";
 
 export const giftflow = {
-  /** Send one company or person to GiftFlow as a new lead. Only when someone presses the button, and once for each. */
+  /** Send one company or person to GiftFlow as a new lead. Only when someone presses the button, and a second time only when asked ("again"). */
   async handover({ kind, id, again, ...b }) {
     const url = this.get("giftflow");
     if (!url) throw new Refused(409, "GiftFlow is not connected yet. The admin can connect it in Settings.");
@@ -59,6 +59,15 @@ export const giftflow = {
             : ` (answer ${r.status}). Check the address in Settings.`),
       );
     this.sql.exec("INSERT OR REPLACE INTO handed VALUES(?, ?, ?)", kind, text(id, 300), Date.now());
-    return { ok: true, at: Date.now() };
+    // An answer without an error is no proof that GiftFlow made a lead, so the person sees its words, without the secret in the address.
+    const secrets = new URL(url).pathname.split("/").filter((x) => x.length > 11 && x !== "buying-signals");
+    return {
+      ok: true,
+      at: Date.now(),
+      said: text(
+        secrets.reduce((t, x) => t.replaceAll(x, "…"), said),
+        200,
+      ),
+    };
   },
 };
