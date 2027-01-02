@@ -45,7 +45,7 @@ Settings creates keys and connections, and shows examples.
 - **Write back:** `PATCH /api/v1/leads/{id}` with `{"status": "Won"}`, if the key allows it.
 - **Push:** webhooks send new companies, status changes and people met as they happen. `X-Signature` is `sha256=` and the HMAC-SHA256 of the body with the connection's secret. A failed delivery is tried five more times over about 15 hours.
 
-**GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Add to CRM" button, which asks for a phone number because GiftFlow needs it. Without a contact name, the lead gets the company's name. The app then shows GiftFlow's answer, and the same entry can be sent again. Nothing is sent by itself.
+**GiftFlow:** the admin pastes GiftFlow's lead address in Settings. Each company and person met then has a "Send to GiftFlow" button, which asks for a phone number because GiftFlow needs it. Without a contact name, the lead gets the company's name. The app then shows GiftFlow's answer, and the same entry can be sent again. Nothing is sent by itself.
 
 ## WhatsApp
 

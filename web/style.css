@@ -1299,6 +1299,28 @@ td.l {
   flex: 0 1 11rem;
   min-width: 0;
 }
+.crm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+.crm:empty {
+  display: none;
+}
+.crm > p {
+  margin: 0;
+}
+.crm > form {
+  flex: 1 1 100%;
+}
+.crm > button {
+  min-height: 42px;
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
 .open1 > summary {
   display: none;
 }

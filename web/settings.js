@@ -1212,7 +1212,7 @@ function drawPanel() {
       "p",
       "soft",
       s.giftflow
-        ? `Connected to ${s.giftflow}. Companies and people met now have an “Add to CRM” button.`
+        ? `Connected to ${s.giftflow}. Companies and people met now have a “Send to GiftFlow” button.`
         : "In GiftFlow, open Settings, then Connections. Copy the address under “Website, JustDial and Sulekha” and paste it here.",
     ),
     s.giftflow ? gfOff : gfForm,

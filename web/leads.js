@@ -121,14 +121,15 @@ function shown() {
   return $("sort").value === "new" ? rows.sort((a, b) => (b.date || "").localeCompare(a.date || "")) : strongest(rows);
 }
 // Sending a company or a person met to GiftFlow, the CRM. A person checks the details first, because GiftFlow needs a phone number.
+const answers = new Map(); // what GiftFlow said to each lead sent since the page was opened
 function giftflow(kind, key, start) {
-  const box = el("div", "", ""),
+  const box = el("div", "crm", ""),
     sent = data.giftflow?.[kind + "|" + key];
   if (!can("crm") || !can("contacts")) return box;
   if (!data.giftflow) {
     if (kind === "lead")
       box.append(
-        button("Add to CRM", () =>
+        button("Send to GiftFlow", () =>
           tellAll("GiftFlow is not connected yet. The admin can connect it in Settings, under Connections.", null, {
             text: "Open Settings",
             act: () => {
@@ -140,16 +141,18 @@ function giftflow(kind, key, start) {
       );
     return box;
   }
-  // GiftFlow can accept a lead and still not show it, so this says "sent", and it can be sent again.
-  if (sent)
+  // GiftFlow can accept a lead and still not show it, so this says "sent", shows its answer, and the lead can be sent again.
+  if (sent) {
+    const said = answers.get(kind + "|" + key);
     box.append(
       el(
         "p",
-        "soft tag",
-        `Sent to GiftFlow on ${short(new Date(sent))}. Not there? Search its phone number under “All leads” in GiftFlow, or send it again.`,
+        "soft",
+        `Sent to GiftFlow on ${short(new Date(sent))}.` + (said === undefined ? "" : " It answered: " + said),
       ),
     );
-  const b = button(sent ? "Send to GiftFlow again" : "Add to CRM", () => {
+  }
+  const b = button(sent ? "Send to GiftFlow again" : "Send to GiftFlow", () => {
     const form = el("form", "grid", ""),
       at = {},
       said = el("p", "wide", "");
@@ -169,7 +172,7 @@ function giftflow(kind, key, start) {
       if (k === "note") f.classList.add("wide");
       form.append(f);
     }
-    const go = el("button", "main", sent ? "Send again" : "Add to GiftFlow as a new lead");
+    const go = el("button", "main", "Send now");
     said.setAttribute("role", "status");
     form.append(go, said);
     form.onsubmit = async (e) => {
@@ -184,9 +187,8 @@ function giftflow(kind, key, start) {
           ...Object.fromEntries(Object.entries(at).map(([k, x]) => [k, x.value])),
         });
         data.giftflow[kind + "|" + key] = a.at;
-        box.replaceChildren(
-          el("p", "soft tag", "Sent to GiftFlow. " + (a.said ? "It answered: " + a.said : "It gave an empty answer.")),
-        );
+        answers.set(kind + "|" + key, a.said || "nothing");
+        box.replaceChildren(...giftflow(kind, key, start).childNodes);
       } catch (x) {
         said.textContent = x.status ? x.message : "The server could not be reached. Try again.";
         go.disabled = false;
@@ -624,19 +626,6 @@ function lead(r, where) {
     e.classList.add("edit");
     acts.append(e);
   }
-  if (r.company)
-    acts.append(
-      keepForm(where, "giftflow", r, () =>
-        giftflow("lead", r.id, {
-          name: own.name,
-          company: r.company,
-          phone: sheet.phone,
-          email: sheet.email,
-          city: cityOf(r),
-          note: [r.why, r.title, r.url].filter(Boolean).join(". "),
-        }),
-      ),
-    );
   // Who does it, and when.
   const next = el("div", "acts next", ""),
     save_ = async (go, text) => {
@@ -836,7 +825,22 @@ function lead(r, where) {
   opener.ariaExpanded = "false";
   opener.ariaLabel = "More about " + (r.company || "this lead");
   main.append(s, opener);
-  mid.append(main, more);
+  mid.append(main);
+  // On the card itself, not under "More", because this is how a lead moves on to the sales team.
+  if (r.company && r.id)
+    mid.append(
+      keepForm(where, "giftflow", r, () =>
+        giftflow("lead", r.id, {
+          name: own.name,
+          company: r.company,
+          phone,
+          email: mail,
+          city: cityOf(r),
+          note: [r.why, r.title, r.url].filter(Boolean).join(". "),
+        }),
+      ),
+    );
+  mid.append(more);
   const asked = working.get("lost|" + id(r));
   if (asked) mid.append(asked);
   li.append(mid);

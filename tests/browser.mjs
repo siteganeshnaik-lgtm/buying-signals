@@ -97,19 +97,20 @@ async function visit(browser, name, viewport) {
     handed.push(r.request().postDataJSON());
     return r.fulfill({ json: { ok: true, at: Date.now(), said: "Lead 7 saved" } });
   });
-  for (const press of ["Add to CRM", "Send to GiftFlow again"]) {
+  for (const press of ["Send to GiftFlow", "Send to GiftFlow again"]) {
     // A stand-in for a connected GiftFlow. Nothing leaves this computer.
     await page.evaluate("data.giftflow ||= {}; draw()");
     const lead = page.locator("#list > *").first();
-    if (!(await lead.getByRole("button", { name: press }).isVisible()))
-      await lead.getByRole("button", { name: "More" }).first().click();
-    await lead.getByRole("button", { name: press }).click();
+    // On the card, without opening "More".
+    await lead.getByRole("button", { name: press, exact: true }).click();
     await lead.getByLabel("Contact name, if known").fill("Ravi");
-    await lead.getByLabel("Phone").last().fill("9876543210");
-    await lead
-      .getByRole("button", { name: press === "Add to CRM" ? "Add to GiftFlow as a new lead" : "Send again" })
-      .click();
+    await lead.locator(".crm").getByLabel("Phone").fill("9876543210");
+    await fits();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${handed.length}.png` });
+    await lead.getByRole("button", { name: "Send now" }).click();
     await lead.getByText("It answered: Lead 7 saved").waitFor();
+    await page.evaluate("draw()");
+    assert.ok(await lead.getByText("It answered: Lead 7 saved").isVisible(), "the answer was lost");
     await fits();
   }
   assert.deepEqual(
